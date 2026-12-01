@@ -5,6 +5,8 @@ import {
   detachFaces,
   getPhotoFavorite,
   setPhotoFavorite,
+  hidePhoto,
+  unhidePhoto,
   downloadPhoto,
   getAlbums,
   getPhotoAlbums,
@@ -37,6 +39,12 @@ interface Props {
   // When at the last loaded image, fetch the next page instead of dead-ending.
   canLoadMore?: boolean;
   onLoadMore?: () => void;
+  // Admin soft-hide. `canHide` shows the control; `hiddenView` means the host
+  // is the Hidden review view (so the action unhides); `onHidden` fires after a
+  // successful hide/unhide so the host can drop the photo and close.
+  canHide?: boolean;
+  hiddenView?: boolean;
+  onHidden?: (id: number) => void;
 }
 
 // Retry cycles for the full image after all candidates fail (Drive 429s).
@@ -46,7 +54,7 @@ const MAX_FULL_RETRIES = 4;
 // navigation. Click the backdrop or press Escape to dismiss; ←/→ to page.
 // The same viewer is reused by All Photos, People and Similar — it fetches the
 // photo's people itself so every caller gets identical display + actions.
-export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, names, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore }: Props) {
+export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, names, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore, canHide, hiddenView, onHidden }: Props) {
   const canFavorite = useCan("photoFavorite");
   const canAddToAlbum = useCan("albumAddPhoto");
   const canMoveFaces = useCan("faceMove");
@@ -148,6 +156,18 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
       await setPhotoFavorite(id, next);
     } catch {
       setFavorite(!next);
+    }
+  };
+
+  // Hide (or unhide, in the Hidden review view) the current photo, then hand
+  // off to the host to drop it from the list and close the viewer.
+  const toggleHide = async () => {
+    try {
+      if (hiddenView) await unhidePhoto(id);
+      else await hidePhoto(id);
+      onHidden?.(id);
+    } catch {
+      flash(hiddenView ? "Could not unhide photo" : "Could not hide photo");
     }
   };
 
@@ -350,6 +370,20 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
         >
           <Icon name={favorite ? "star" : "star_border"} className="text-base" />
           <span className="hidden sm:inline">{favorite ? "Starred" : "Star"}</span>
+        </button>
+        )}
+        {canHide && (
+        <button
+          data-testid="lightbox-hide"
+          onClick={(e) => {
+            e.stopPropagation();
+            void toggleHide();
+          }}
+          title={hiddenView ? "Unhide photo" : "Hide photo"}
+          className="h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full bg-[#171922]/80 backdrop-blur-md border border-white/10 text-on-surface hover:text-white hover:border-white/30 font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2"
+        >
+          <Icon name={hiddenView ? "visibility" : "visibility_off"} className="text-base" />
+          <span className="hidden sm:inline">{hiddenView ? "Unhide" : "Hide"}</span>
         </button>
         )}
         <button

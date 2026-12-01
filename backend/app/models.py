@@ -35,6 +35,11 @@ class Photo(Base):
     favorite: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # Admin soft-hide (reversible): hidden photos drop out of the default
+    # library/album listings but stay in the DB. Mirrors Person.hidden.
+    hidden: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
 
 class ImageEmbedding(Base):

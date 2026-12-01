@@ -123,6 +123,7 @@ class PhotoListItem(BaseModel):
     person_count: int = 0
     persons: list[PhotoPerson] = []
     favorite: bool = False
+    hidden: bool = False
 
 
 class PhotoListOut(BaseModel):
@@ -244,3 +245,10 @@ class FavoriteOut(BaseModel):
 
     id: int
     favorite: bool
+
+
+class PhotoHiddenOut(BaseModel):
+    """Hidden state of a single photo (after hide/unhide)."""
+
+    id: int
+    hidden: bool

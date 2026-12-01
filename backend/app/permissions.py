@@ -35,6 +35,8 @@ REQUIRES_ADMIN: dict[str, bool] = {
     "album.cover": True,
     # Photos
     "photo.favorite": False,  # starring a photo is a safe, shared toggle
+    "photo.hide": True,
+    "photo.show_hidden": True,
 }
 
 

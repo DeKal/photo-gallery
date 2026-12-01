@@ -23,6 +23,8 @@ export const REQUIRES_ADMIN = {
   albumCover: true,
   // Photos
   photoFavorite: false, // starring a photo is a safe, shared toggle
+  photoHide: true,
+  photoShowHidden: true,
 } as const;
 
 export type Capability = keyof typeof REQUIRES_ADMIN;

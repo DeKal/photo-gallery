@@ -421,6 +421,7 @@ export interface PhotoListItem {
   person_count: number;
   persons: PhotoPerson[];
   favorite?: boolean;
+  hidden?: boolean;
 }
 
 export interface PhotoListPage {
@@ -488,11 +489,24 @@ export function getPhotos(
   q = "",
   album?: number,
   favorites = false,
+  opts: { includeHidden?: boolean; hiddenOnly?: boolean } = {},
 ): Promise<PhotoListPage> {
   const qs = q.trim() ? `&q=${encodeURIComponent(q.trim())}` : "";
   const al = album != null ? `&album=${album}` : "";
   const fav = favorites ? `&favorites=true` : "";
-  return request(`/photos?limit=${limit}&offset=${offset}&order=${order}${qs}${al}${fav}`);
+  const inc = opts.includeHidden ? `&include_hidden=true` : "";
+  const hid = opts.hiddenOnly ? `&hidden_only=true` : "";
+  return request(`/photos?limit=${limit}&offset=${offset}&order=${order}${qs}${al}${fav}${inc}${hid}`);
+}
+
+// Admin soft-hide (reversible): a hidden photo drops out of the default
+// library/album listings but stays in the DB. Unhide restores it.
+export function hidePhoto(id: number): Promise<{ id: number; hidden: boolean }> {
+  return request(`/photos/${id}/hide`, { method: "POST" });
+}
+
+export function unhidePhoto(id: number): Promise<{ id: number; hidden: boolean }> {
+  return request(`/photos/${id}/unhide`, { method: "POST" });
 }
 
 // ---- Albums --------------------------------------------------------------

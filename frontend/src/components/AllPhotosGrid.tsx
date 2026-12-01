@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getPhotos, getAlbums, removePhotosFromAlbum, setAlbumCover, thumbSources, baseName, type Album, type PhotoListItem, type PhotoOrder } from "../api";
+import { getPhotos, getAlbums, removePhotosFromAlbum, setAlbumCover, hidePhoto, unhidePhoto, thumbSources, baseName, type Album, type PhotoListItem, type PhotoOrder } from "../api";
 import { usePhotoParam } from "../useRouteState";
 import ImgWithFallback from "./ImgWithFallback";
 import Lightbox from "./Lightbox";
@@ -53,6 +53,8 @@ export default function AllPhotosGrid({
 }) {
   const canSetCover = useCan("albumCover");
   const canRemovePhoto = useCan("albumRemovePhoto");
+  const canHide = useCan("photoHide");
+  const canShowHidden = useCan("photoShowHidden");
   const [items, setItems] = useState<PhotoListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [order, setOrder] = useState<PhotoOrder>("newest");
@@ -69,11 +71,13 @@ export default function AllPhotosGrid({
   const [albumFilter, setAlbumFilter] = useState<number | null>(null);
   // Narrow the grid to starred photos only.
   const [favorites, setFavorites] = useState(false);
+  // Admin-only review view: list only hidden photos (so they can be unhidden).
+  const [showHidden, setShowHidden] = useState(false);
 
   const albumId = album?.id ?? albumFilter ?? undefined;
   const loadPage = useCallback((offset: number, ord: PhotoOrder, q: string, replace: boolean) => {
     setLoading(true);
-    getPhotos(PAGE, offset, ord, q, albumId, favorites)
+    getPhotos(PAGE, offset, ord, q, albumId, favorites, { hiddenOnly: showHidden })
       .then((page) => {
         setTotal(page.total);
         setItems((prev) => (replace ? page.items : [...prev, ...page.items]));
@@ -81,7 +85,7 @@ export default function AllPhotosGrid({
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false));
-  }, [albumId, favorites]);
+  }, [albumId, favorites, showHidden]);
 
   // Album options for the library-view filter (not needed when album-pinned).
   useEffect(() => {
@@ -95,6 +99,21 @@ export default function AllPhotosGrid({
     if (albumId == null) return;
     try {
       await removePhotosFromAlbum(albumId, [photoId]);
+      setItems((prev) => prev.filter((p) => p.id !== photoId));
+      setTotal((t) => Math.max(0, t - 1));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // Admin hide/unhide. The current view lists either non-hidden (normal) or
+  // hidden-only photos, so the action always moves a tile out of this view —
+  // drop it optimistically. In the normal view we hide; in the Hidden review
+  // view we unhide.
+  const toggleHidden = async (photoId: number) => {
+    try {
+      if (showHidden) await unhidePhoto(photoId);
+      else await hidePhoto(photoId);
       setItems((prev) => prev.filter((p) => p.id !== photoId));
       setTotal((t) => Math.max(0, t - 1));
     } catch (e) {
@@ -246,6 +265,22 @@ export default function AllPhotosGrid({
             <Icon name={favorites ? "star" : "star_border"} className="text-[16px]" />
             <span className="hidden sm:inline">Starred</span>
           </button>
+          {canShowHidden && (
+            <button
+              onClick={() => setShowHidden((h) => !h)}
+              data-testid="hidden-filter"
+              aria-pressed={showHidden}
+              title={showHidden ? "Showing hidden only" : "Show hidden photos"}
+              className={`h-11 w-11 sm:w-auto px-0 sm:px-space-md rounded-xl border text-label-md font-label-md flex items-center justify-center gap-space-xs transition-colors ${
+                showHidden
+                  ? "bg-indigo-400/15 border-indigo-400/40 text-indigo-300 hover:text-indigo-200"
+                  : "bg-surface-container border-outline-variant/60 text-on-surface hover:bg-surface-container-high"
+              }`}
+            >
+              <Icon name={showHidden ? "visibility_off" : "visibility"} className="text-[16px]" />
+              <span className="hidden sm:inline">Hidden</span>
+            </button>
+          )}
           <div className="relative w-full sm:w-80 order-last sm:order-none">
             <Icon name="search" className="text-[18px] text-outline absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -344,6 +379,19 @@ export default function AllPhotosGrid({
                       )}
                     </>
                   )}
+                  {canHide && (
+                    <button
+                      data-testid="photo-hide"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleHidden(p.id);
+                      }}
+                      title={showHidden ? "Unhide photo" : "Hide photo"}
+                      className={`absolute top-1.5 ${album && canRemovePhoto ? "right-10" : "right-1.5"} w-7 h-7 rounded-full bg-black/60 hover:bg-indigo-500 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all z-10`}
+                    >
+                      <Icon name={showHidden ? "visibility" : "visibility_off"} className="text-base" />
+                    </button>
+                  )}
                   <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-surface-dim/95 via-surface-dim/60 to-transparent opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity flex flex-col gap-1.5">
                     {p.persons.length > 0 && (
                       <div className="flex flex-wrap gap-1">
@@ -412,6 +460,13 @@ export default function AllPhotosGrid({
             names={names}
             canLoadMore={inList && hasMore && !loading}
             onLoadMore={() => loadPage(items.length, order, debounced, false)}
+            canHide={canHide}
+            hiddenView={showHidden}
+            onHidden={(pid) => {
+              setItems((prev) => prev.filter((p) => p.id !== pid));
+              setTotal((t) => Math.max(0, t - 1));
+              setOpenPhoto(null);
+            }}
             onOpenPerson={
               onOpenPerson
                 ? (pid) => {

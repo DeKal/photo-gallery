@@ -10,13 +10,15 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.permissions import gate
+from app.auth import optional_admin
+from app.permissions import gate, requires_admin
 from app.models import Face, FacePerson, Person, Photo, PhotoAlbum
 from app.schemas import (
     FavoriteOut,
     FavoriteRequest,
     PhotoFace,
     PhotoFacesOut,
+    PhotoHiddenOut,
     PhotoListItem,
     PhotoListOut,
     PhotoPerson,
@@ -35,7 +37,10 @@ def list_photos(
     q: str | None = Query(default=None),
     album: int | None = Query(default=None),
     favorites: bool = Query(default=False),
+    include_hidden: bool = Query(default=False),
+    hidden_only: bool = Query(default=False),
     session: Session = Depends(get_session),
+    viewer: str | None = Depends(optional_admin),
 ) -> PhotoListOut:
     """A page of successfully-indexed photos plus the total count.
 
@@ -49,8 +54,21 @@ def list_photos(
     present in the photo (case-insensitive substring). ``album`` restricts the
     listing to photos belonging to that album. ``favorites`` restricts it to
     starred photos.
+
+    Hidden photos (admin soft-hide) are excluded unless ``include_hidden`` is
+    set; ``hidden_only`` returns only hidden ones (the admin review view).
+    Seeing hidden photos is gated: anonymous callers requesting them get 401.
     """
+    # Seeing hidden photos is a gated capability: block the request (not just
+    # the UI) when it is admin-only and the caller is not a signed-in admin.
+    if (include_hidden or hidden_only) and requires_admin("photo.show_hidden") and viewer is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
     conds = [Photo.error.is_(None)]
+    if hidden_only:
+        conds.append(Photo.hidden.is_(True))
+    elif not include_hidden:
+        conds.append(Photo.hidden.is_(False))
     if favorites:
         conds.append(Photo.favorite.is_(True))
     if album is not None:
@@ -136,6 +154,7 @@ def list_photos(
                 person_count=len(persons),
                 persons=persons,
                 favorite=p.favorite,
+                hidden=p.hidden,
             )
         )
     return PhotoListOut(total=total, items=items)
@@ -232,3 +251,34 @@ def set_favorite(
     photo.favorite = body.favorite
     session.commit()
     return FavoriteOut(id=photo.id, favorite=photo.favorite)
+
+
+def _set_photo_hidden(
+    session: Session, photo_id: int, hidden: bool
+) -> PhotoHiddenOut:
+    photo = session.get(Photo, photo_id)
+    if photo is None:
+        raise HTTPException(status_code=404, detail="photo not found")
+    photo.hidden = hidden
+    session.commit()
+    return PhotoHiddenOut(id=photo.id, hidden=photo.hidden)
+
+
+@router.post("/photos/{photo_id}/hide", response_model=PhotoHiddenOut)
+def hide_photo(
+    photo_id: int,
+    session: Session = Depends(get_session),
+    _: str = Depends(gate("photo.hide")),
+) -> PhotoHiddenOut:
+    """Soft-hide a photo (reversible); drops it from the default listings."""
+    return _set_photo_hidden(session, photo_id, True)
+
+
+@router.post("/photos/{photo_id}/unhide", response_model=PhotoHiddenOut)
+def unhide_photo(
+    photo_id: int,
+    session: Session = Depends(get_session),
+    _: str = Depends(gate("photo.hide")),
+) -> PhotoHiddenOut:
+    """Restore a previously hidden photo."""
+    return _set_photo_hidden(session, photo_id, False)
