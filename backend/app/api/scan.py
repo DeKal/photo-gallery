@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -57,6 +58,23 @@ def start_scan(
 
     background_tasks.add_task(run_scan, scan.id)
     return {"scan_id": scan.id}
+
+
+@router.get("/scan/active", response_model=ScanStatus | None)
+def active_scan(session: Session = Depends(get_session)) -> Scan | None:
+    """The most recent scan that is still in flight, or ``null`` if none.
+
+    Lets any browser (not just the one that started it) show an in-progress
+    scan on load — the scan runs on the backend, so its liveness lives there,
+    not in a single client's localStorage. ``pending``/``running``/
+    ``downloading`` all count as in flight.
+    """
+    return session.execute(
+        select(Scan)
+        .where(Scan.status.in_(["pending", "running", "downloading"]))
+        .order_by(Scan.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
 
 
 @router.get("/scan/{scan_id}", response_model=ScanStatus)

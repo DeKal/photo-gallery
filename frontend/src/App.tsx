@@ -9,6 +9,7 @@ import AlbumsGrid from "./components/AlbumsGrid";
 import Icon from "./components/Icon";
 import { getPersons, getSimClusters, getPhotos, getAlbums, pickFolder } from "./api";
 import { useCan } from "./auth";
+import { useIsDesktop } from "./useIsDesktop";
 
 // Prod deploys (e.g. Vercel) have no ML worker, so scanning and folder import
 // are unavailable. VITE_NO_WORKER=1 hides that UI; browsing + curation (which
@@ -31,10 +32,15 @@ export default function App() {
   const nav = navForPath(location.pathname);
   const canScan = useCan("scan");
   const canShowHidden = useCan("personShowHidden");
+  const isDesktop = useIsDesktop();
 
   // Worker-backed actions (scan, folder import) require both a deployed worker
   // and the matching permission.
   const showWorker = !NO_WORKER && canScan;
+  // ScanBar is desktop-only (the scan UI is hidden on mobile). Gate on the
+  // viewport so it isn't *mounted* on phones — a CSS-hidden mount would still
+  // fire its scan-status API calls.
+  const showScanBar = showWorker && isDesktop;
 
   const [refreshKey, setRefreshKey] = useState(0);
   const [scanPath, setScanPath] = useState("");
@@ -87,7 +93,7 @@ export default function App() {
     <AppShell nav={nav} onNav={onNav} onImportFolder={showWorker ? importFolder : undefined} counts={counts}>
       {showScanHeader && (
         <section className="p-space-lg lg:px-margin-lg lg:pt-space-xl border-b border-outline-variant/60 bg-[#111318]/70 backdrop-blur-md">
-          {showWorker && (
+          {showScanBar && (
             <div className="hidden md:block">
               <ScanBar onClustered={reload} path={scanPath} onPathChange={setScanPath} />
             </div>
@@ -125,7 +131,7 @@ export default function App() {
         </section>
       )}
 
-      {nav === "all" && showWorker && (
+      {nav === "all" && showScanBar && (
         <section className="hidden md:block p-space-lg lg:px-margin-lg lg:pt-space-xl border-b border-outline-variant/60 bg-[#111318]/70 backdrop-blur-md">
           <ScanBar onClustered={reload} path={scanPath} onPathChange={setScanPath} />
         </section>

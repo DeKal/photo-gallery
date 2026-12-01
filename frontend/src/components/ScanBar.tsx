@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { startScan, getScan, cluster, pickFolder, getAlbums, type Scan, type Album } from "../api";
+import { startScan, getScan, getActiveScan, cluster, pickFolder, getAlbums, type Scan, type Album } from "../api";
 import Icon from "./Icon";
 
 interface Props {
@@ -17,6 +17,12 @@ type Phase = "idle" | "scanning" | "clustering" | "done" | "error";
 // itself keeps running on the backend). Single scan at a time.
 const STORAGE_KEY = "photocluster.activeScanId";
 
+// A running scan whose progress hasn't advanced for this long is treated as
+// dead (the native worker crashed or was killed) — the UI stops waiting and
+// re-enables Scan so the user can restart. Generous enough to cover slow
+// per-image work and the initial folder listing/Drive download.
+const STALL_MS = 90_000;
+
 export default function ScanBar({ onClustered, path, onPathChange }: Props) {
   const [scan, setScan] = useState<Scan | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -29,6 +35,16 @@ export default function ScanBar({ onClustered, path, onPathChange }: Props) {
   const [newAlbum, setNewAlbum] = useState("");
   const albumName = albumSel === "__new__" ? newAlbum : albumSel;
   const pollRef = useRef<number | null>(null);
+  // Stall detection: the last `done` we saw and when it last changed. If `done`
+  // stops advancing for STALL_MS while the scan still reports "running", the
+  // worker is presumed dead.
+  const lastDoneRef = useRef<number>(-1);
+  const lastProgressAtRef = useRef<number>(Date.now());
+
+  function resetProgress() {
+    lastDoneRef.current = -1;
+    lastProgressAtRef.current = Date.now();
+  }
 
   // Load existing albums for the picker (refreshed after a scan completes).
   useEffect(() => {
@@ -43,31 +59,42 @@ export default function ScanBar({ onClustered, path, onPathChange }: Props) {
     };
   }, []);
 
-  // On mount, re-attach to a scan that was running when the page was left.
+  // On mount, re-attach to an in-flight scan: prefer the id this browser saved,
+  // otherwise ask the backend for any active scan (started elsewhere, e.g.
+  // another tab or the API) so it still shows here.
   useEffect(() => {
+    function attach(s: Scan) {
+      setScan(s);
+      if (s.status === "completed") {
+        // Finished while away — run the clustering the prior session missed.
+        void runClustering().finally(() => localStorage.removeItem(STORAGE_KEY));
+      } else if (s.status === "failed") {
+        setPhase("error");
+        setError("Previous scan failed.");
+        localStorage.removeItem(STORAGE_KEY);
+      } else {
+        localStorage.setItem(STORAGE_KEY, String(s.id));
+        setPhase("scanning");
+        resetProgress();
+        poll(s.id);
+      }
+    }
+
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (!saved) return;
-    const id = Number(saved);
-    if (!Number.isFinite(id)) {
-      localStorage.removeItem(STORAGE_KEY);
+    const id = saved !== null ? Number(saved) : NaN;
+    if (saved !== null && Number.isFinite(id)) {
+      getScan(id)
+        .then(attach)
+        .catch(() => localStorage.removeItem(STORAGE_KEY));
       return;
     }
-    getScan(id)
+    if (saved !== null) localStorage.removeItem(STORAGE_KEY);
+    // No local id — pick up any active scan the backend knows about.
+    getActiveScan()
       .then((s) => {
-        setScan(s);
-        if (s.status === "completed") {
-          // Finished while away — run the clustering the prior session missed.
-          void runClustering().finally(() => localStorage.removeItem(STORAGE_KEY));
-        } else if (s.status === "failed") {
-          setPhase("error");
-          setError("Previous scan failed.");
-          localStorage.removeItem(STORAGE_KEY);
-        } else {
-          setPhase("scanning");
-          poll(id);
-        }
+        if (s) attach(s);
       })
-      .catch(() => localStorage.removeItem(STORAGE_KEY));
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -97,7 +124,20 @@ export default function ScanBar({ onClustered, path, onPathChange }: Props) {
           setPhase("error");
           setError("Scan failed.");
         } else {
-          pollRef.current = window.setTimeout(() => poll(id), 1000);
+          // Still running — watch for a stall (dead worker). Advancing `done`
+          // resets the timer; no movement for STALL_MS means it's dead.
+          if (s.done !== lastDoneRef.current) {
+            lastDoneRef.current = s.done;
+            lastProgressAtRef.current = Date.now();
+          } else if (Date.now() - lastProgressAtRef.current > STALL_MS) {
+            localStorage.removeItem(STORAGE_KEY);
+            setPhase("error");
+            setError(
+              "Scan stopped responding — the worker may have crashed. You can start it again.",
+            );
+            return;
+          }
+          pollRef.current = window.setTimeout(() => poll(id), 3000);
         }
       })
       .catch((e) => {
@@ -114,6 +154,7 @@ export default function ScanBar({ onClustered, path, onPathChange }: Props) {
     try {
       const { scan_id } = await startScan(path.trim(), albumName.trim() || undefined);
       localStorage.setItem(STORAGE_KEY, String(scan_id));
+      resetProgress();
       poll(scan_id);
     } catch (e) {
       setPhase("error");

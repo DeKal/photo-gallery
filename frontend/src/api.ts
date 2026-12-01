@@ -262,6 +262,12 @@ export function getScan(id: number): Promise<Scan> {
   return request(`/scan/${id}`);
 }
 
+// The scan currently in flight on the backend (any client), or null. Used on
+// load so an active scan shows even if this browser didn't start it.
+export function getActiveScan(): Promise<Scan | null> {
+  return request(`/scan/active`);
+}
+
 export function pickFolder(): Promise<{ path: string | null }> {
   return request("/pick-folder");
 }
