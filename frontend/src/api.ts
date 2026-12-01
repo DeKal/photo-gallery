@@ -324,8 +324,11 @@ export function getPersonPhotos(id: number, album?: number): Promise<Photo[]> {
   return request(`/persons/${id}/photos${album != null ? `?album=${album}` : ""}`);
 }
 
-export function getPersonFaces(id: number, album?: number): Promise<Face[]> {
-  return request(`/persons/${id}/faces${album != null ? `?album=${album}` : ""}`);
+export function getPersonFaces(id: number, album?: number, limit = 200): Promise<Face[]> {
+  const qs = new URLSearchParams();
+  if (album != null) qs.set("album", String(album));
+  qs.set("limit", String(limit));
+  return request(`/persons/${id}/faces?${qs.toString()}`);
 }
 
 // Download a single face crop (the person's current cover face) to disk.
