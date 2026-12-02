@@ -22,7 +22,12 @@ from PIL import Image
 from app.analyzer import detect_faces, embed_images
 from app.config import settings
 from app.db import SessionLocal
-from app.drive import download_drive_folder, folder_slug, is_drive_url
+from app.drive import (
+    download_drive_folder,
+    folder_slug,
+    is_drive_url,
+    list_drive_folder,
+)
 from app.models import Face, ImageEmbedding, Photo, Scan
 from app.scanner import (
     UnreadableImageError,
@@ -116,6 +121,32 @@ def run_scan(scan_id: int) -> None:
         # Analysis phase: reset the counter so done/total now track indexing.
         # The watcher committed via its own session, so refresh our copy first.
         files = list(iter_images(scan_root))
+
+        # Local scan mapped to a Drive folder: match each local file to its Drive
+        # id by basename (listing only, no download) so new photos serve from
+        # Drive. Only for local roots — a Drive root already has ids above. A
+        # failed listing is logged and skipped so the scan still runs locally.
+        if scan.drive_url and not is_drive_url(scan.root_path):
+            try:
+                by_name = list_drive_folder(scan.drive_url)
+                drive_ids = {
+                    str(Path(p).resolve()): by_name[Path(p).name]
+                    for p in files
+                    if Path(p).name in by_name
+                }
+                logger.info(
+                    "run_scan[%s]: mapped %d/%d local file(s) to Drive ids",
+                    scan_id,
+                    len(drive_ids),
+                    len(files),
+                )
+            except Exception:  # noqa: BLE001 - mapping is best-effort
+                logger.exception(
+                    "run_scan[%s]: Drive folder listing failed; "
+                    "continuing with no Drive ids",
+                    scan_id,
+                )
+
         session.refresh(scan)
         scan.status = "running"
         scan.done = 0

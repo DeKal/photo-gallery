@@ -15,6 +15,9 @@ class ScanRequest(BaseModel):
     # When set, every photo the scan touches (new or already-indexed) is added
     # to the album with this name (created if it does not exist yet).
     album_name: Optional[str] = None
+    # Optional public Drive folder URL for a LOCAL scan: new photos are matched
+    # to Drive file ids by basename (no download) so the UI can serve from Drive.
+    drive_url: Optional[str] = None
 
 
 class LoginRequest(BaseModel):

@@ -248,18 +248,25 @@ export async function downloadPhoto(
 
 // ---- Scan ----------------------------------------------------------------
 
-export function startScan(rootPath: string, albumName?: string): Promise<{ scan_id: number }> {
+export function startScan(rootPath: string, albumName?: string, driveUrl?: string): Promise<{ scan_id: number }> {
   return request("/scan", {
     method: "POST",
     body: JSON.stringify({
       root_path: rootPath,
       ...(albumName && albumName.trim() ? { album_name: albumName.trim() } : {}),
+      ...(driveUrl && driveUrl.trim() ? { drive_url: driveUrl.trim() } : {}),
     }),
   });
 }
 
 export function getScan(id: number): Promise<Scan> {
   return request(`/scan/${id}`);
+}
+
+// Resume a failed/finished scan on the backend, reusing the same scan row (and
+// id). The pipeline is idempotent, so it picks up where the last run left off.
+export function continueScan(id: number): Promise<{ scan_id: number }> {
+  return request(`/scan/${id}/continue`, { method: "POST" });
 }
 
 // The scan currently in flight on the backend (any client), or null. Used on

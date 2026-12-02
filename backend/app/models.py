@@ -127,6 +127,9 @@ class Scan(Base):
     album_id: Mapped[int | None] = mapped_column(
         ForeignKey("albums.id"), nullable=True
     )
+    # Optional Drive folder to map local scan files to by basename (no download),
+    # so new photos carry a drive_file_id and the UI can serve them from Drive.
+    drive_url: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class Album(Base):

@@ -310,8 +310,19 @@ def list_person_photos(
         stmt = stmt.join(
             PhotoAlbum, PhotoAlbum.photo_id == Photo.id
         ).where(PhotoAlbum.album_id == album)
+    # Newest first. Ordered by the selected columns directly (not a coalesce
+    # expression) because SELECT DISTINCT requires every ORDER BY term to appear
+    # in the select list: taken_at first (nulls last), then scanned_at, then id.
     photos = (
-        session.execute(stmt.distinct().order_by(Photo.id)).scalars().all()
+        session.execute(
+            stmt.distinct().order_by(
+                Photo.taken_at.desc().nulls_last(),
+                Photo.scanned_at.desc().nulls_last(),
+                Photo.id.desc(),
+            )
+        )
+        .scalars()
+        .all()
     )
     return list(photos)
 

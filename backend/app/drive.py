@@ -42,6 +42,25 @@ def folder_slug(url: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]+", "_", url.strip())[:80] or "drive"
 
 
+def list_drive_folder(url: str) -> dict[str, str]:
+    """List a public Drive folder and return ``{basename: file_id}`` (no download).
+
+    Reads only the folder listing via gdown, mapping each entry's file name
+    (basename) to its Drive id. Used to map a local scan's files to Drive ids by
+    name, so the UI can serve matched photos from Drive without downloading.
+    """
+    import gdown
+
+    logger.info("drive: listing folder %s (no download)", url)
+    listing = (
+        gdown.download_folder(
+            url=url, skip_download=True, quiet=True, use_cookies=False
+        )
+        or []
+    )
+    return {Path(entry.path).name: entry.id for entry in listing}
+
+
 def download_drive_folder(
     url: str,
     dest: Path,

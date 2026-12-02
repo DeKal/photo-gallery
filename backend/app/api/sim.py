@@ -108,7 +108,12 @@ def list_sim_cluster_photos(
         stmt = stmt.join(
             PhotoAlbum, PhotoAlbum.photo_id == Photo.id
         ).where(PhotoAlbum.album_id == album)
-    photos = session.execute(stmt.order_by(Photo.id)).scalars().all()
+    photos = session.execute(
+        stmt.order_by(
+            func.coalesce(Photo.taken_at, Photo.scanned_at).desc().nulls_last(),
+            Photo.id.desc(),
+        )
+    ).scalars().all()
     return list(photos)
 
 

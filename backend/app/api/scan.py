@@ -41,6 +41,16 @@ def start_scan(
             detail="root_path is not a directory or a Google Drive folder URL",
         )
 
+    # Optional Drive folder to map local scan files to by basename. Must be a
+    # Drive URL when given; the pipeline reads the listing (no download).
+    drive_url = body.drive_url.strip() if body.drive_url else None
+    drive_url = drive_url or None
+    if drive_url is not None and not is_drive_url(drive_url):
+        raise HTTPException(
+            status_code=400,
+            detail="drive_url is not a Google Drive folder URL",
+        )
+
     album_id: int | None = None
     if body.album_name and body.album_name.strip():
         # Imported lazily: the slim API never scans, so the pipeline-side helper
@@ -50,7 +60,12 @@ def start_scan(
         album_id = get_or_create_album(session, body.album_name).id
 
     scan = Scan(
-        root_path=root, status="pending", done=0, total=0, album_id=album_id
+        root_path=root,
+        status="pending",
+        done=0,
+        total=0,
+        album_id=album_id,
+        drive_url=drive_url,
     )
     session.add(scan)
     session.commit()
@@ -58,6 +73,35 @@ def start_scan(
 
     background_tasks.add_task(run_scan, scan.id)
     return {"scan_id": scan.id}
+
+
+@router.post("/scan/{scan_id}/continue")
+def continue_scan(
+    scan_id: int,
+    background_tasks: BackgroundTasks,
+    session: Session = Depends(get_session),
+    _: str = Depends(gate("scan")),
+) -> dict[str, int]:
+    """Resume a failed or finished scan, reusing the same scan row.
+
+    Re-runs the pipeline against the existing ``scan_id`` rather than creating a
+    new scan: ``run_scan`` is idempotent (photos already indexed by sha256 are
+    skipped), so it picks up where the previous run left off, keeping the same
+    id and accumulated state. A scan that is still in flight cannot be
+    continued (409).
+    """
+    scan = session.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status_code=404, detail="scan not found")
+    if scan.status in ("pending", "running", "downloading"):
+        raise HTTPException(status_code=409, detail="scan already in progress")
+
+    scan.status = "pending"
+    scan.finished_at = None
+    session.commit()
+
+    background_tasks.add_task(run_scan, scan_id)
+    return {"scan_id": scan_id}
 
 
 @router.get("/scan/active", response_model=ScanStatus | None)
