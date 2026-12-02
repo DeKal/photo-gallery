@@ -5,6 +5,7 @@ import {
   detachFaces,
   getPhotoFavorite,
   setPhotoFavorite,
+  getPhoto,
   hidePhoto,
   unhidePhoto,
   downloadPhoto,
@@ -54,7 +55,7 @@ const MAX_FULL_RETRIES = 4;
 // navigation. Click the backdrop or press Escape to dismiss; ←/→ to page.
 // The same viewer is reused by All Photos, People and Similar — it fetches the
 // photo's people itself so every caller gets identical display + actions.
-export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, names, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore, canHide, hiddenView, onHidden }: Props) {
+export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, names, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore, canHide, hiddenView }: Props) {
   const canFavorite = useCan("photoFavorite");
   const canAddToAlbum = useCan("albumAddPhoto");
   const canMoveFaces = useCan("faceMove");
@@ -159,15 +160,40 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
     }
   };
 
-  // Hide (or unhide, in the Hidden review view) the current photo, then hand
-  // off to the host to drop it from the list and close the viewer.
+  // Hidden (soft-hide) state of the current photo, toggled in place. Fetched on
+  // open so an already-hidden photo (opened from a deep link or the include-
+  // hidden view) correctly shows "Unhide". Falls back to the host's default
+  // (the Hidden review view shows hidden photos) if the fetch fails.
+  const [hidden, setHidden] = useState(hiddenView);
+  useEffect(() => {
+    if (id == null) return;
+    let alive = true;
+    setHidden(hiddenView);
+    getPhoto(id)
+      .then((p) => {
+        if (alive) setHidden(!!p.hidden);
+      })
+      .catch(() => {
+        if (alive) setHidden(hiddenView);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [id, hiddenView]);
+
+  // Toggle the current photo's hidden state in place — flip optimistically, call
+  // the API, and stay on the photo. Deliberately does NOT call onHidden: that
+  // drops the photo from the host grid and closes the viewer, which is the
+  // jump-away we're fixing. The grid reconciles on its next load.
   const toggleHide = async () => {
+    const next = !hidden;
+    setHidden(next);
     try {
-      if (hiddenView) await unhidePhoto(id);
-      else await hidePhoto(id);
-      onHidden?.(id);
+      if (next) await hidePhoto(id);
+      else await unhidePhoto(id);
     } catch {
-      flash(hiddenView ? "Could not unhide photo" : "Could not hide photo");
+      setHidden(!next);
+      flash(next ? "Could not hide photo" : "Could not unhide photo");
     }
   };
 
@@ -330,12 +356,18 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
         if (tag === "INPUT" || tag === "TEXTAREA" || t?.isContentEditable) return;
         e.preventDefault();
         void toggleFavorite();
+      } else if ((e.key === "h" || e.key === "H") && canHide) {
+        const t = e.target as HTMLElement | null;
+        const tag = t?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || t?.isContentEditable) return;
+        e.preventDefault();
+        void toggleHide();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose, onIndexChange, index, count, canLoadMore, canFavorite, favorite]);
+  }, [onClose, onIndexChange, index, count, canLoadMore, canFavorite, favorite, canHide, hidden]);
 
   if (id == null) return null;
 
@@ -391,15 +423,20 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
         {canHide && (
         <button
           data-testid="lightbox-hide"
+          aria-pressed={hidden}
           onClick={(e) => {
             e.stopPropagation();
             void toggleHide();
           }}
-          title={hiddenView ? "Unhide photo" : "Hide photo"}
-          className="h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full bg-[#171922]/80 backdrop-blur-md border border-white/10 text-on-surface hover:text-white hover:border-white/30 font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2"
+          title={hidden ? "Unhide photo (H)" : "Hide photo (H)"}
+          className={`h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full backdrop-blur-md border font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2 ${
+            hidden
+              ? "bg-indigo-500/15 border-indigo-400/40 text-indigo-300 hover:text-indigo-200"
+              : "bg-[#171922]/80 border-white/10 text-on-surface hover:text-white hover:border-white/30"
+          }`}
         >
-          <Icon name={hiddenView ? "visibility" : "visibility_off"} className="text-base" />
-          <span className="hidden sm:inline">{hiddenView ? "Unhide" : "Hide"}</span>
+          <Icon name={hidden ? "visibility" : "visibility_off"} className="text-base" />
+          <span className="hidden sm:inline">{hidden ? "Unhide" : "Hide"}</span>
         </button>
         )}
         <button

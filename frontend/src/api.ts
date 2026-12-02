@@ -70,6 +70,7 @@ export interface Photo {
   path: string;
   thumb_path: string | null;
   drive_file_id?: string | null;
+  hidden?: boolean;
 }
 
 export interface Face {

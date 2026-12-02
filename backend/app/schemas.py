@@ -75,6 +75,7 @@ class PhotoOut(BaseModel):
     path: str
     thumb_path: Optional[str] = None
     drive_file_id: Optional[str] = None
+    hidden: bool = False
 
 
 class PhotoPerson(BaseModel):
