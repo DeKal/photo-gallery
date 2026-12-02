@@ -84,6 +84,7 @@ export interface SimCluster {
   id: number;
   label: string | null;
   cover_photo_id: number | null;
+  cover_drive_file_id?: string | null;
   photo_count: number;
   person_names: string[];
 }

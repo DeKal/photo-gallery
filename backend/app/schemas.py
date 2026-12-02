@@ -142,6 +142,9 @@ class SimClusterOut(BaseModel):
     id: int
     label: Optional[str] = None
     cover_photo_id: Optional[int] = None
+    # Drive id of the cover photo (if any), so the cover renders from Drive when
+    # its local thumb_data has been dropped.
+    cover_drive_file_id: Optional[str] = None
     photo_count: int
     # Distinct names of people appearing in the cluster's photos (for filtering).
     person_names: list[str] = []

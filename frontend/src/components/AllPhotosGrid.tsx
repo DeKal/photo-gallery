@@ -197,21 +197,29 @@ export default function AllPhotosGrid({
 
   // Deep link to a photo that isn't in the loaded page (e.g. /all?photo=865 for
   // an older photo): fetch its basics so the lightbox has a drive_file_id and
-  // can serve the Drive image instead of the (prod-404) local fallback.
+  // can serve the Drive image instead of the (prod-404) local fallback. While
+  // the fetch is in flight we show a spinner so a direct visit opens straight
+  // into the single-photo view with no blank frame.
   const [standalone, setStandalone] = useState<Photo | null>(null);
+  const [standaloneError, setStandaloneError] = useState(false);
   useEffect(() => {
     if (openPhoto == null || ids.includes(openPhoto)) {
       setStandalone(null);
+      setStandaloneError(false);
       return;
     }
     if (standalone?.id === openPhoto) return;
     let live = true;
+    setStandaloneError(false);
     getPhoto(openPhoto)
       .then((p) => {
         if (live) setStandalone(p);
       })
       .catch(() => {
-        if (live) setStandalone(null);
+        if (live) {
+          setStandalone(null);
+          setStandaloneError(true);
+        }
       });
     return () => {
       live = false;
@@ -471,6 +479,34 @@ export default function AllPhotosGrid({
         // so the link still works — just without prev/next across the library.
         const pos = ids.indexOf(openPhoto);
         const inList = pos >= 0;
+
+        // Standalone deep link (photo not in the loaded page): wait for its
+        // basics before opening so the viewer shows the Drive image straight
+        // away instead of a blank frame. A direct visit lands here on mount.
+        if (!inList) {
+          const ready = standalone?.id === openPhoto;
+          if (!ready) {
+            return (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
+                {standaloneError ? (
+                  <div className="flex flex-col items-center gap-space-md text-center px-6">
+                    <Icon name="broken_image" className="text-[40px] text-outline" />
+                    <p className="text-body-md text-on-surface-variant">Photo not found.</p>
+                    <button
+                      onClick={() => setOpenPhoto(null)}
+                      className="h-10 px-4 rounded-xl bg-surface-container-high border border-outline-variant text-on-surface text-label-md font-label-md hover:border-primary/50 transition-all"
+                    >
+                      Back to library
+                    </button>
+                  </div>
+                ) : (
+                  <LoadingPill />
+                )}
+              </div>
+            );
+          }
+        }
+
         const lbIds = inList ? ids : [openPhoto];
         const lbIndex = inList ? pos : 0;
         // For a standalone deep link, supply the fetched photo's Drive id + name

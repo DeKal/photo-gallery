@@ -5,7 +5,6 @@ import {
   getSimClusterPhotos,
   getSimilar,
   getAlbums,
-  thumbUrl,
   thumbSources,
   baseName,
   type Album,
@@ -345,7 +344,7 @@ export default function SimilarGrid({
                 {c.cover_photo_id != null ? (
                   <ImgWithFallback
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    sources={[thumbUrl(c.cover_photo_id)]}
+                    sources={thumbSources(c.cover_photo_id, c.cover_drive_file_id)}
                     alt={label}
                     placeholder={photoPlaceholder}
                   />

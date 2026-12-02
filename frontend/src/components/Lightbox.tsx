@@ -293,6 +293,14 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
     setFullI(0);
     setFullRetry(0);
   }, [id]);
+  // A cached image can already be decoded (`complete`) before React attaches
+  // the onLoad handler, so onLoad never fires and the img stays stuck at
+  // opacity-0 ("link loaded, but doesn't show"). Flip `loaded` directly when
+  // the element reports it's already decoded. Runs after the reset above.
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) setLoaded(true);
+  }, [id, fullI, fullRetry]);
   useEffect(
     () => () => {
       if (fullTimer.current !== null) window.clearTimeout(fullTimer.current);

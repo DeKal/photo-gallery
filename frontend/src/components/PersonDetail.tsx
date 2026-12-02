@@ -3,6 +3,7 @@ import {
   getPerson,
   getPersonPhotos,
   getPersonFaces,
+  getPhoto,
   downloadFaceCrop,
   setPersonCover,
   renamePerson,
@@ -79,6 +80,12 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
   const [showAllFaces, setShowAllFaces] = useState(false);
   const [openPhoto, setOpenPhoto] = usePhotoParam();
   const [exporting, setExporting] = useState(false);
+  // Deep link to ?photo that isn't in this person's loaded set (e.g. the photo
+  // is scoped out by album, or the link was shared out of context): once the
+  // person's own photos have loaded and it's still absent, fetch that one photo
+  // so the lightbox opens standalone instead of silently not opening.
+  const [standalone, setStandalone] = useState<Photo | null>(null);
+  const [standaloneError, setStandaloneError] = useState(false);
 
   // Download the person's current cover face crop. Falls back to the best
   // member face if no cover is set yet.
@@ -126,6 +133,39 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
     setFacesLoaded(false);
     setShowAllFaces(false);
   }, [personId, album]);
+
+  // Resolve a deep-linked photo that isn't among this person's photos. Wait for
+  // the person's list to finish loading first (so an in-set photo just opens
+  // from the list); only then fetch the odd one out.
+  useEffect(() => {
+    if (openPhoto == null) {
+      setStandalone(null);
+      setStandaloneError(false);
+      return;
+    }
+    if (loadingPhotos) return;
+    if (photos.some((p) => p.id === openPhoto)) {
+      setStandalone(null);
+      setStandaloneError(false);
+      return;
+    }
+    if (standalone?.id === openPhoto) return;
+    let live = true;
+    setStandaloneError(false);
+    getPhoto(openPhoto)
+      .then((p) => {
+        if (live) setStandalone(p);
+      })
+      .catch(() => {
+        if (live) {
+          setStandalone(null);
+          setStandaloneError(true);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [openPhoto, photos, loadingPhotos, standalone?.id]);
 
   async function loadFaces() {
     if (facesLoaded || loadingFaces) return;
@@ -422,18 +462,55 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
         )}
       </div>
 
-      {(() => {
+      {openPhoto != null && (() => {
         const pid = photos.map((p) => p.id);
-        const idx = openPhoto != null ? pid.indexOf(openPhoto) : -1;
-        if (idx < 0) return null;
+        const pos = pid.indexOf(openPhoto);
+        const inList = pos >= 0;
+
+        // Photo not in this person's set: wait for the list, then open the
+        // single fetched photo (spinner meanwhile, error if it doesn't exist).
+        if (!inList) {
+          if (loadingPhotos && standalone?.id !== openPhoto) return null;
+          const ready = standalone?.id === openPhoto;
+          if (!ready) {
+            return (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
+                {standaloneError ? (
+                  <div className="flex flex-col items-center gap-space-md text-center px-6">
+                    <Icon name="broken_image" className="text-[40px] text-outline" />
+                    <p className="text-body-md text-on-surface-variant">Photo not found.</p>
+                    <button
+                      onClick={() => setOpenPhoto(null)}
+                      className="h-10 px-4 rounded-xl bg-surface-container-high border border-outline-variant text-on-surface text-label-md font-label-md hover:border-primary/50 transition-all"
+                    >
+                      Close
+                    </button>
+                  </div>
+                ) : (
+                  <LoadingPill />
+                )}
+              </div>
+            );
+          }
+        }
+
+        const sa = !inList && standalone?.id === openPhoto ? standalone : null;
+        const lbIds = inList ? pid : [openPhoto];
+        const lbIndex = inList ? pos : 0;
+        const lbDriveIds = sa
+          ? { [openPhoto]: sa.drive_file_id ?? null }
+          : Object.fromEntries(photos.map((p) => [p.id, p.drive_file_id ?? null]));
+        const lbNames = sa
+          ? { [openPhoto]: baseName(sa.path) }
+          : Object.fromEntries(photos.map((p) => [p.id, baseName(p.path)]));
         return (
           <Lightbox
-            ids={pid}
-            index={idx}
-            onIndexChange={(i) => setOpenPhoto(pid[i] ?? null)}
+            ids={lbIds}
+            index={lbIndex}
+            onIndexChange={(i) => setOpenPhoto(lbIds[i] ?? null)}
             onClose={() => setOpenPhoto(null)}
-            driveIds={Object.fromEntries(photos.map((p) => [p.id, p.drive_file_id ?? null]))}
-            names={Object.fromEntries(photos.map((p) => [p.id, baseName(p.path)]))}
+            driveIds={lbDriveIds}
+            names={lbNames}
             onOpenPerson={
               onOpenPerson
                 ? (p) => {

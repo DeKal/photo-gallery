@@ -74,11 +74,26 @@ def list_sim_clusters(
     for names in names_by_cluster.values():
         names.sort()
 
+    # Drive ids for the cover photos, so a cover whose local thumb_data was
+    # dropped still renders (from Drive).
+    cover_ids = [cover for _, _, cover, _ in rows if cover is not None]
+    drive_by_photo: dict[int, str | None] = {}
+    if cover_ids:
+        drive_by_photo = {
+            pid: drive
+            for pid, drive in session.execute(
+                select(Photo.id, Photo.drive_file_id).where(
+                    Photo.id.in_(cover_ids)
+                )
+            ).all()
+        }
+
     return [
         SimClusterOut(
             id=cid,
             label=label,
             cover_photo_id=cover_photo_id,
+            cover_drive_file_id=drive_by_photo.get(cover_photo_id),
             photo_count=photo_count,
             person_names=names_by_cluster.get(cid, []),
         )
