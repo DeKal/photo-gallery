@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Helmet } from "react-helmet-async";
 import {
   getPerson,
   getPersonPhotos,
@@ -224,6 +225,13 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
 
   return (
     <div className="flex-1 bg-darkroom-glow relative p-margin-md lg:p-margin-lg pb-32">
+      {person?.name && (
+        <Helmet>
+          <title>{person.name}</title>
+          <meta property="og:title" content={person.name} />
+          <meta name="twitter:title" content={person.name} />
+        </Helmet>
+      )}
       <div className="w-full space-y-space-xl">
         {/* Sub-nav header */}
         <div className="flex items-center justify-between flex-wrap gap-space-md">

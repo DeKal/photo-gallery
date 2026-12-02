@@ -133,6 +133,72 @@ def album_og(album_id: int, request: Request) -> HTMLResponse:
     return HTMLResponse(content=doc)
 
 
+@app.get("/people/{person_id}", response_class=HTMLResponse)
+def person_og(person_id: int, request: Request) -> HTMLResponse:
+    """Serve the SPA shell with per-person Open Graph tags injected.
+
+    Same approach as :func:`album_og`: social crawlers don't run JS, so a
+    client-only SPA always shows the generic preview for a shared person link.
+    Vercel rewrites ``/people/:id`` here; we fetch the built ``index.html`` from
+    the same origin, inject the person's name + cover photo as OG/Twitter tags,
+    and return it. Humans get the same shell, so React boots and renders the
+    person page normally. On any failure we fall back to the app home.
+    """
+    host = request.headers.get("host", "")
+    doc = _fetch_shell(host)
+    if doc is None:
+        return RedirectResponse(url="/", status_code=307)
+
+    name = f"Person {person_id}"
+    count = 0
+    cover_drive = None
+    try:
+        with SessionLocal() as session:
+            row = session.execute(
+                text(
+                    """
+                    SELECT pr.name,
+                      (SELECT count(*) FROM face_person fp
+                         WHERE fp.person_id = pr.id) AS cnt,
+                      (SELECT p.drive_file_id FROM photos p WHERE p.id = COALESCE(
+                         (SELECT f.photo_id FROM faces f WHERE f.id = pr.cover_face_id),
+                         (SELECT f2.photo_id FROM faces f2
+                            JOIN face_person fp2 ON fp2.face_id = f2.id
+                            WHERE fp2.person_id = pr.id
+                            ORDER BY f2.id ASC LIMIT 1))) AS cover_drive
+                    FROM persons pr WHERE pr.id = :pid
+                    """
+                ),
+                {"pid": person_id},
+            ).first()
+        if row is not None:
+            name = row.name or name
+            count = row.cnt or 0
+            cover_drive = row.cover_drive
+    except Exception:
+        pass  # Degrade to a generic-but-valid preview.
+
+    title = _html.escape(name)
+    desc = _html.escape(f"{count} photos" if count else name)
+    image = (
+        f"https://lh3.googleusercontent.com/d/{cover_drive}=w1200"
+        if cover_drive
+        else f"https://{host}/og-image.png"
+    )
+    url = f"https://{host}/people/{person_id}"
+
+    doc = re.sub(r"<title>.*?</title>", f"<title>{title}</title>", doc, count=1, flags=re.S)
+    doc = _set_meta(doc, "description", desc, attr="name")
+    doc = _set_meta(doc, "og:title", title)
+    doc = _set_meta(doc, "og:description", desc)
+    doc = _set_meta(doc, "og:image", _html.escape(image))
+    doc = _set_meta(doc, "og:url", _html.escape(url))
+    doc = _set_meta(doc, "twitter:title", title, attr="name")
+    doc = _set_meta(doc, "twitter:description", desc, attr="name")
+    doc = _set_meta(doc, "twitter:image", _html.escape(image), attr="name")
+    return HTMLResponse(content=doc)
+
+
 @app.get("/{full_path:path}", response_class=HTMLResponse)
 def spa_shell(full_path: str, request: Request) -> HTMLResponse:
     """SPA deep-link fallback: serve index.html for any client route.
