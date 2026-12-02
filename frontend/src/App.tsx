@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Helmet } from "react-helmet-async";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import AppShell, { type NavKey, type Counts } from "./components/AppShell";
 import ScanBar from "./components/ScanBar";
@@ -91,6 +92,14 @@ export default function App() {
 
   return (
     <AppShell nav={nav} onNav={onNav} onImportFolder={showWorker ? importFolder : undefined} counts={counts}>
+      {/* Default header/SEO. A per-person/-album <Helmet> overrides this while
+          mounted; navigating back to a top view unmounts it, so this reasserts
+          the default title. Keep in sync with index.html. */}
+      <Helmet>
+        <title>PhotoCluster</title>
+        <meta property="og:title" content="PhotoCluster" />
+        <meta name="twitter:title" content="PhotoCluster" />
+      </Helmet>
       {showScanHeader && (
         <section className="p-space-lg lg:px-margin-lg lg:pt-space-xl border-b border-outline-variant/60 bg-[#111318]/70 backdrop-blur-md">
           {showScanBar && (
