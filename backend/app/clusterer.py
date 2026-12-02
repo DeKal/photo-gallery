@@ -59,17 +59,19 @@ FACE_EPS = 0.38
 # stays unassigned, which is inherent to DBSCAN at min_samples >= 2).
 FACE_MIN_SAMPLES = 2
 # Detections weaker/smaller than these pollute clusters, so they are excluded
-# from clustering (and left unassigned to any person).
-MIN_DET_SCORE = 0.5
-MIN_BBOX_SIDE = 40.0
+# from clustering (and left unassigned to any person). Raised from 0.5/40 after
+# borderline detections (det ~0.52, ~55px) formed junk two-face "persons".
+MIN_DET_SCORE = 0.6
+MIN_BBOX_SIDE = 50.0
 # Minimum focus/sharpness (variance of the Laplacian over the grayscale face
 # crop). Out-of-focus or motion-blurred faces yield unreliable ArcFace vectors
 # that pollute clusters or get mis-absorbed into a curated person. Measured
 # across the library, clearly-unusable crops sit below ~10 while soft-but-
-# identifiable faces are 15+, so 12 drops the blurry tail without hurting them.
+# identifiable faces are 20+; 18 drops the blurry tail (e.g. a sharpness-14 crop
+# that clustered into a noise person) without hurting identifiable faces.
 # A face whose crop cannot be read is treated as sharp (never dropped on that
 # basis alone).
-MIN_SHARPNESS = 12.0
+MIN_SHARPNESS = 18.0
 
 
 def _l2_normalize(vecs: np.ndarray) -> np.ndarray:
