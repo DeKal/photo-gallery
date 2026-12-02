@@ -280,8 +280,8 @@ export function pickFolder(): Promise<{ path: string | null }> {
   return request("/pick-folder");
 }
 
-export function cluster(): Promise<ClusterResult> {
-  return request("/cluster", { method: "POST" });
+export function cluster(full = false): Promise<ClusterResult> {
+  return request(`/cluster${full ? "?full=true" : ""}`, { method: "POST" });
 }
 
 // ---- Persons -------------------------------------------------------------

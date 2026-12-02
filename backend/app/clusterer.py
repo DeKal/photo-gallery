@@ -8,7 +8,10 @@ Two entry points run on demand (see ``POST /cluster``):
   has curated: renamed, merged, hidden, moved faces into, or picked a cover for)
   are preserved verbatim across re-runs: their face assignments are never
   rebuilt, and new faces that clearly match a locked person's centroid are
-  absorbed into it. Only un-locked, auto-generated clusters are rebuilt.
+  absorbed into it. It runs **incrementally by default** — only unassigned faces
+  are considered, so a post-scan run folds a new album's faces into people
+  without reloading or re-partitioning the whole library; ``full=True`` forces
+  the global rebuild (wipe + re-DBSCAN all un-locked auto clusters).
 - :func:`cluster_images` groups CLIP image vectors into visual *sim_clusters*
   with HDBSCAN. These carry no user state, so they are wiped and rebuilt each
   run.
@@ -182,55 +185,41 @@ def _centroid(vecs: np.ndarray) -> np.ndarray:
     return mean / norm
 
 
-def cluster_faces(session: Session) -> dict:
-    """Cluster face vectors into persons; preserve locked (curated) persons.
+def _unassigned_strong_faces(session: Session) -> list[Face]:
+    """Strong faces not pinned to any person, loaded cheaply (incremental pool).
 
-    Weak detections (low ``det_score`` or tiny bbox) are excluded from the
-    clustering step and left unassigned, so they do not pollute clusters.
-
-    Locked persons keep their existing face assignments untouched; un-pinned
-    faces that clearly match a locked person's centroid are absorbed into it,
-    and the rest are grouped into fresh auto persons with DBSCAN. Only un-locked
-    auto persons are rebuilt from scratch.
-
-    Returns ``{"faces": N, "clustered": C, "persons": K, "noise": M}`` where
-    ``N`` is all faces, ``C`` the strong faces considered, ``K`` the total
-    persons afterwards and ``M`` the faces left unassigned.
+    A single outer-join query fetches only the *unassigned* face rows (and their
+    vectors), so an incremental run never reloads the whole face table. Weak
+    detections are filtered out exactly as in the full path.
     """
-    all_faces, _ = _load_faces(session)
-    n = len(all_faces)
-
-    # Keep only confident, reasonably-sized faces for clustering.
-    strong_faces = [f for f in all_faces if _is_strong_face(f)]
-
-    # Faces already pinned to a locked (user-curated) person stay put.
-    locked_face_ids = {
-        row
-        for row in session.execute(
-            select(FacePerson.face_id)
-            .join(Person, Person.id == FacePerson.person_id)
-            .where(Person.locked.is_(True))
-        ).scalars()
-    }
-
-    # Snapshot locked-person centroids before we touch any assignments.
-    locked_centroids = _locked_person_centroids(session)
-
-    # Wipe only the NON-locked assignments; locked ones are preserved verbatim.
-    session.execute(
-        FacePerson.__table__.delete().where(
-            FacePerson.person_id.in_(
-                select(Person.id).where(Person.locked.is_(False))
-            )
+    faces = (
+        session.execute(
+            select(Face)
+            .outerjoin(FacePerson, FacePerson.face_id == Face.id)
+            .where(FacePerson.face_id.is_(None))
+            .order_by(Face.id)
         )
+        .scalars()
+        .all()
     )
-    session.flush()
+    return [f for f in faces if _is_strong_face(f)]
 
-    # Pool = strong faces not already pinned to a locked person.
-    pool = [f for f in strong_faces if f.id not in locked_face_ids]
 
-    # Absorb pool faces that clearly match a locked person's centroid.
+def _absorb_and_cluster(
+    session: Session,
+    pool: list[Face],
+    locked_centroids: list[tuple[int, np.ndarray]],
+) -> tuple[int, int]:
+    """Assign ``pool`` faces: absorb into locked persons, DBSCAN the rest.
+
+    Faces whose vector is within ``FACE_EPS`` of a locked person's centroid are
+    pinned to that person; the leftovers are grouped into fresh (un-locked,
+    unnamed) auto persons with DBSCAN, each seeded with a cover face (highest
+    detection score). Only inserts ``FacePerson`` rows and new persons — never
+    deletes. Returns ``(absorbed, new_persons)``.
+    """
     remaining: list[Face] = []
+    absorbed = 0
     if locked_centroids:
         cids = np.asarray([c for _, c in locked_centroids], dtype=np.float32)
         pids = [pid for pid, _ in locked_centroids]
@@ -243,12 +232,12 @@ def cluster_faces(session: Session) -> dict:
             j = int(np.argmax(sims))
             if 1.0 - float(sims[j]) <= FACE_EPS:
                 session.add(FacePerson(face_id=face.id, person_id=pids[j]))
+                absorbed += 1
             else:
                 remaining.append(face)
     else:
         remaining = pool
 
-    # Cluster the leftover faces into fresh (un-locked, unnamed) auto persons.
     new_persons = 0
     if len(remaining) >= FACE_MIN_SAMPLES:
         vecs = np.asarray(
@@ -268,6 +257,61 @@ def cluster_faces(session: Session) -> dict:
                 session.add(FacePerson(face_id=face.id, person_id=person.id))
             new_persons += 1
 
+    return absorbed, new_persons
+
+
+def cluster_faces(session: Session, *, full: bool = False) -> dict:
+    """Cluster face vectors into persons; preserve locked (curated) persons.
+
+    Two modes:
+
+    - **incremental** (default): only *unassigned* strong faces are considered.
+      They are absorbed into matching locked persons or grouped into fresh auto
+      persons. Existing assignments (locked and un-locked) are left untouched —
+      this is what runs after a scan to fold a new album's faces into people,
+      without reloading or re-partitioning the whole library.
+    - **full** (``full=True``): the global rebuild — wipe every non-locked
+      assignment and re-pool all strong non-locked faces, then absorb + DBSCAN.
+      Use for an occasional clean re-partition.
+
+    Weak detections (low ``det_score``, tiny bbox, blurry) are excluded from
+    clustering and left unassigned in both modes.
+
+    Returns ``{"mode", "faces", "pool", "absorbed", "new_persons", "persons",
+    "noise"}``.
+    """
+    n = session.execute(select(func.count()).select_from(Face)).scalar_one()
+
+    # Snapshot locked-person centroids before we touch any assignments.
+    locked_centroids = _locked_person_centroids(session)
+
+    if full:
+        all_faces, _ = _load_faces(session)
+        strong_faces = [f for f in all_faces if _is_strong_face(f)]
+        # Faces already pinned to a locked person stay put.
+        locked_face_ids = {
+            row
+            for row in session.execute(
+                select(FacePerson.face_id)
+                .join(Person, Person.id == FacePerson.person_id)
+                .where(Person.locked.is_(True))
+            ).scalars()
+        }
+        # Wipe only the NON-locked assignments; locked ones are preserved.
+        session.execute(
+            FacePerson.__table__.delete().where(
+                FacePerson.person_id.in_(
+                    select(Person.id).where(Person.locked.is_(False))
+                )
+            )
+        )
+        session.flush()
+        pool = [f for f in strong_faces if f.id not in locked_face_ids]
+    else:
+        pool = _unassigned_strong_faces(session)
+
+    absorbed, new_persons = _absorb_and_cluster(session, pool, locked_centroids)
+
     session.flush()
     _drop_orphan_auto_persons(session)
     session.commit()
@@ -279,29 +323,35 @@ def cluster_faces(session: Session) -> dict:
         select(func.count()).select_from(Person)
     ).scalar_one()
     return {
-        "faces": n,
-        "clustered": len(strong_faces),
+        "mode": "full" if full else "incremental",
+        "faces": int(n),
+        "pool": len(pool),
+        "absorbed": absorbed,
+        "new_persons": new_persons,
         "persons": int(total_persons),
-        "noise": n - int(assigned),
+        "noise": int(n) - int(assigned),
     }
 
 
 def _locked_person_centroids(session: Session) -> list[tuple[int, np.ndarray]]:
-    """``(person_id, centroid)`` for each locked person that still has faces."""
-    result: list[tuple[int, np.ndarray]] = []
-    locked = session.query(Person).filter(Person.locked.is_(True)).all()
-    for person in locked:
-        rows = (
-            session.query(Face.vec)
-            .join(FacePerson, FacePerson.face_id == Face.id)
-            .filter(FacePerson.person_id == person.id)
-            .all()
+    """``(person_id, centroid)`` for each locked person that still has faces.
+
+    One bulk query fetches every locked-pinned face vector (person_id, vec),
+    grouped and averaged per person in numpy — far cheaper than a query per
+    locked person when there are hundreds of them.
+    """
+    rows = session.execute(
+        select(FacePerson.person_id, Face.vec)
+        .join(Person, Person.id == FacePerson.person_id)
+        .join(Face, Face.id == FacePerson.face_id)
+        .where(Person.locked.is_(True))
+    ).all()
+    groups: dict[int, list[np.ndarray]] = {}
+    for person_id, vec in rows:
+        groups.setdefault(person_id, []).append(
+            np.asarray(vec, dtype=np.float32)
         )
-        if not rows:
-            continue
-        vecs = np.asarray([np.asarray(r[0], dtype=np.float32) for r in rows])
-        result.append((person.id, _centroid(vecs)))
-    return result
+    return [(pid, _centroid(np.stack(vs))) for pid, vs in groups.items()]
 
 
 def _drop_orphan_auto_persons(session: Session) -> None:
