@@ -32,7 +32,8 @@ export default function AlbumView({
   onAlbumChanged?: () => void;
 }) {
   // The active tab lives in `?tab=` so an album's People/Similar view is linkable.
-  // Switching tabs clears any open ?photo (it belonged to the previous tab's list).
+  // Switching tabs clears any open ?photo / ?person (they belonged to the
+  // previous tab's list).
   const [sp, setSp] = useSearchParams();
   const raw = sp.get("tab");
   const tab: Tab = raw === "people" || raw === "similar" ? raw : "photos";
@@ -41,6 +42,7 @@ export default function AlbumView({
       (prev) => {
         const n = new URLSearchParams(prev);
         n.delete("photo");
+        n.delete("person");
         if (t === "photos") n.delete("tab");
         else n.set("tab", t);
         return n;

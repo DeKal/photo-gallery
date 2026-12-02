@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { getPersons, getAlbums, mergePersons, hidePerson, unhidePerson, faceThumbUrl, thumbUrl, type Album, type Person } from "../api";
 import ImgWithFallback from "./ImgWithFallback";
 import PersonDetail from "./PersonDetail";
@@ -53,6 +53,14 @@ export default function PeopleGrid({
   // One splat route (/people/*) backs both the grid and a person, so navigating
   // between them never remounts this component — the loaded pages just stay.
   const routedPersonId = routed && params["*"] ? Number(params["*"]) : null;
+  // Album-embedded mode: the open person lives in the album route's ?person= so
+  // it's a shareable deep link (e.g. /albums/1?tab=people&person=348) while
+  // staying album-scoped. Top-level People uses `routed`; neither uses internal
+  // state for the open id.
+  const [sp, setSp] = useSearchParams();
+  const albumParamMode = album != null && !routed;
+  const paramPersonId =
+    albumParamMode && sp.get("person") ? Number(sp.get("person")) : null;
 
   // Select/merge + hide are shown only on desktop and only to users who may
   // curate people (hide/merge share the same access tier).
@@ -64,7 +72,7 @@ export default function PeopleGrid({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [internalOpen, setInternalOpen] = useState<number | null>(null);
-  const openId = routed ? routedPersonId : internalOpen;
+  const openId = routed ? routedPersonId : albumParamMode ? paramPersonId : internalOpen;
   const [showHidden, setShowHidden] = useState(initialShowHidden);
 
   const [selectMode, setSelectMode] = useState(false);
@@ -95,11 +103,23 @@ export default function PeopleGrid({
     const el = scroller();
     scrollPos.current = el && el.scrollTop > 0 ? el.scrollTop : window.scrollY;
     if (routed) navigate(`/people/${id}`);
+    else if (albumParamMode)
+      setSp((prev) => {
+        const n = new URLSearchParams(prev);
+        n.set("person", String(id));
+        return n;
+      });
     else setInternalOpen(id);
   }
 
   function closePerson() {
     if (routed) navigate("/people");
+    else if (albumParamMode)
+      setSp((prev) => {
+        const n = new URLSearchParams(prev);
+        n.delete("person");
+        return n;
+      });
     else setInternalOpen(null);
   }
 
