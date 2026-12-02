@@ -323,11 +323,19 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
       if (e.key === "Escape") onClose();
       else if (e.key === "ArrowLeft" && index > 0) onIndexChange(index - 1);
       else if (e.key === "ArrowRight") goNext();
+      else if ((e.key === "s" || e.key === "S") && canFavorite) {
+        // Don't hijack the key while typing in a field (e.g. the album name box).
+        const t = e.target as HTMLElement | null;
+        const tag = t?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || t?.isContentEditable) return;
+        e.preventDefault();
+        void toggleFavorite();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose, onIndexChange, index, count, canLoadMore]);
+  }, [onClose, onIndexChange, index, count, canLoadMore, canFavorite, favorite]);
 
   if (id == null) return null;
 
@@ -369,7 +377,7 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
             e.stopPropagation();
             void toggleFavorite();
           }}
-          title={favorite ? "Starred" : "Star photo"}
+          title={favorite ? "Starred (S)" : "Star photo (S)"}
           className={`h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full backdrop-blur-md border font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2 ${
             favorite
               ? "bg-amber-400/15 border-amber-400/40 text-amber-400 hover:text-amber-300"
