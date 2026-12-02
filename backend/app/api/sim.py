@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -16,6 +16,7 @@ from app.models import (
     PhotoAlbum,
     PhotoSimCluster,
     SimCluster,
+    UNCLUSTERED_LABEL,
 )
 from app.schemas import PhotoOut, SimClusterOut, SimilarPhoto
 
@@ -51,7 +52,10 @@ def list_sim_clusters(
         ).where(PhotoAlbum.album_id == album)
     rows = session.execute(
         count_stmt.group_by(SimCluster.id, SimCluster.label).order_by(
-            func.count(PhotoSimCluster.photo_id).desc()
+            # Pin the catch-all "Unclustered" set last regardless of its size;
+            # real visual groups come first, ordered by photo count descending.
+            case((SimCluster.label == UNCLUSTERED_LABEL, 1), else_=0),
+            func.count(PhotoSimCluster.photo_id).desc(),
         )
     ).all()
 

@@ -105,6 +105,12 @@ class SimCluster(Base):
     label: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
+# Label of the catch-all sim-cluster that collects HDBSCAN noise (photos that
+# join no visual group). Lives here (no ML deps) so both the clusterer and the
+# slim api can reference it without importing numpy/hdbscan.
+UNCLUSTERED_LABEL = "Unclustered"
+
+
 class PhotoSimCluster(Base):
     __tablename__ = "photo_sim_cluster"
 

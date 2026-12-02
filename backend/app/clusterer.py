@@ -43,6 +43,7 @@ from app.models import (
     Person,
     PhotoSimCluster,
     SimCluster,
+    UNCLUSTERED_LABEL,
 )
 
 logger = logging.getLogger(__name__)
@@ -418,5 +419,26 @@ def cluster_images(session: Session) -> dict:
                 )
             )
 
+    # Gather every noise (unclustered) photo into one catch-all set so they stay
+    # browsable in the Similar tab instead of vanishing. Labeled "Unclustered"
+    # so the API can pin it last and the UI shows it by name.
+    noise_idx = np.where(labels == -1)[0]
+    if len(noise_idx):
+        unclustered = SimCluster(label=UNCLUSTERED_LABEL)
+        session.add(unclustered)
+        session.flush()
+        for i in noise_idx:
+            session.add(
+                PhotoSimCluster(
+                    photo_id=embeddings[i].photo_id,
+                    sim_cluster_id=unclustered.id,
+                )
+            )
+
     session.commit()
-    return {"photos": n, "clusters": len(cluster_labels), "noise": noise}
+    return {
+        "photos": n,
+        "clusters": len(cluster_labels),
+        "noise": noise,
+        "unclustered_set": bool(len(noise_idx)),
+    }
