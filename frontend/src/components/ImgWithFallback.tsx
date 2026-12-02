@@ -30,6 +30,10 @@ export default function ImgWithFallback({
   // 429 clears within a second or two, so the image eventually appears.
   const [retry, setRetry] = useState(0);
   const [dead, setDead] = useState(false);
+  // Whether the current <img> has painted. Until then we keep the placeholder
+  // over it and the image transparent, so a slow Drive load shows a neutral
+  // tile instead of the browser's broken-image glyph + alt (the full path).
+  const [loaded, setLoaded] = useState(false);
   const timer = useRef<number | null>(null);
 
   // Reset when the candidate list changes (new photo rendered into this slot).
@@ -38,6 +42,7 @@ export default function ImgWithFallback({
     setIdx(0);
     setRetry(0);
     setDead(false);
+    setLoaded(false);
   }, [key]);
 
   // Drop any pending retry timer on unmount.
@@ -59,6 +64,7 @@ export default function ImgWithFallback({
     retry > 0 ? `${base}${base.includes("?") ? "&" : "?"}retry=${retry}` : base;
 
   const onError = () => {
+    setLoaded(false);
     if (idx < sources.length - 1) {
       setIdx((i) => i + 1); // try the next candidate (e.g. local/thumb fallback)
       return;
@@ -76,14 +82,24 @@ export default function ImgWithFallback({
   };
 
   return (
-    <img
-      className={className}
-      src={src}
-      alt={alt}
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={onError}
-      {...rest}
-    />
+    <span className="relative block w-full h-full">
+      {/* Neutral tile shown over the slot until the image paints, so a slow
+          Drive load never flashes the broken-image glyph or the alt text. The
+          wrapper is relative so this anchors to the image box, not the card. */}
+      {!loaded && <span className="absolute inset-0">{placeholder}</span>}
+      <img
+        className={className}
+        src={src}
+        alt={alt}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onLoad={() => setLoaded(true)}
+        onError={onError}
+        {...rest}
+        // Keep the image invisible (not just un-painted) until it loads, so the
+        // broken-image glyph and alt text never show through while loading.
+        style={{ opacity: loaded ? undefined : 0 }}
+      />
+    </span>
   );
 }
