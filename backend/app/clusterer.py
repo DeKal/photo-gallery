@@ -49,6 +49,13 @@ logger = logging.getLogger(__name__)
 
 MIN_CLUSTER_SIZE = 3
 MIN_SAMPLES = 1
+# Merge sim-clusters whose boundaries sit within this cosine distance, so near-
+# duplicate visual groups collapse into one set instead of many tiny ones. At
+# 0.0 (HDBSCAN default) the full library split into ~780 sets; 0.08 merges the
+# over-segmented tail down to ~510 while also pulling ~420 borderline photos out
+# of noise and into a set. Raise toward 0.10 for fewer/larger sets, lower for
+# more/finer ones. On the Euclidean fallback this is rescaled (see below).
+CLUSTER_SELECTION_EPSILON = 0.08
 
 # --- Face clustering (DBSCAN) tuning --------------------------------------
 # Max cosine distance between two faces of the *same* person. ArcFace normed
@@ -138,6 +145,7 @@ def _hdbscan_labels(vecs: np.ndarray) -> np.ndarray:
             metric="cosine",
             min_cluster_size=MIN_CLUSTER_SIZE,
             min_samples=MIN_SAMPLES,
+            cluster_selection_epsilon=CLUSTER_SELECTION_EPSILON,
             algorithm="generic",
         )
         return clusterer.fit_predict(normalized)
@@ -146,10 +154,14 @@ def _hdbscan_labels(vecs: np.ndarray) -> np.ndarray:
             "hdbscan cosine unavailable (%s); falling back to L2 on normalized vecs",
             exc,
         )
+        # For unit vectors squared-Euclidean = 2 * cosine-distance, so convert the
+        # cosine merge threshold into the Euclidean metric's units.
+        euclid_eps = float(np.sqrt(2.0 * CLUSTER_SELECTION_EPSILON))
         clusterer = hdbscan.HDBSCAN(
             metric="euclidean",
             min_cluster_size=MIN_CLUSTER_SIZE,
             min_samples=MIN_SAMPLES,
+            cluster_selection_epsilon=euclid_eps,
         )
         return clusterer.fit_predict(normalized)
 
