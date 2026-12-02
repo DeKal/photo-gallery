@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Analytics } from "@vercel/analytics/react";
 import AppShell, { type NavKey, type Counts } from "./components/AppShell";
 import ScanBar from "./components/ScanBar";
 import PeopleGrid from "./components/PeopleGrid";
@@ -91,7 +92,9 @@ export default function App() {
   const showScanHeader = nav === "people" || nav === "similar" || nav === "hidden";
 
   return (
-    <AppShell nav={nav} onNav={onNav} onImportFolder={showWorker ? importFolder : undefined} counts={counts}>
+    <>
+      <Analytics />
+      <AppShell nav={nav} onNav={onNav} onImportFolder={showWorker ? importFolder : undefined} counts={counts}>
       {/* Default header/SEO. A per-person/-album <Helmet> overrides this while
           mounted; navigating back to a top view unmounts it, so this reasserts
           the default title. Keep in sync with index.html. */}
@@ -189,5 +192,6 @@ export default function App() {
         <Route path="*" element={<Navigate to="/all" replace />} />
       </Routes>
     </AppShell>
+    </>
   );
 }
