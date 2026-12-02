@@ -163,16 +163,24 @@ def list_photos(
 
 @router.get("/photos/{photo_id}", response_model=PhotoOut)
 def get_photo(
-    photo_id: int, session: Session = Depends(get_session)
+    photo_id: int,
+    session: Session = Depends(get_session),
+    viewer: str | None = Depends(optional_admin),
 ) -> Photo:
     """A single photo's basics (path, drive id) for a deep link.
 
     Lets a link straight to one photo (e.g. ``/all?photo=865``) render even when
     that photo isn't in the loaded page: the viewer needs its ``drive_file_id``
     to serve the image from Drive. 404 if the photo does not exist.
+
+    A hidden (admin soft-hide) photo is treated as non-existent for non-admins —
+    the listings already exclude it, so this closes the deep-link hole that would
+    otherwise let anyone with the URL view a hidden photo.
     """
     photo = session.get(Photo, photo_id)
     if photo is None:
+        raise HTTPException(status_code=404, detail="photo not found")
+    if photo.hidden and requires_admin("photo.show_hidden") and viewer is None:
         raise HTTPException(status_code=404, detail="photo not found")
     return photo
 
