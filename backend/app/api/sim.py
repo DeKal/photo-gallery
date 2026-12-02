@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -16,6 +16,7 @@ from app.models import (
     PhotoAlbum,
     PhotoSimCluster,
     SimCluster,
+    UNCLUSTERED_LABEL,
 )
 from app.schemas import PhotoOut, SimClusterOut, SimilarPhoto
 
@@ -51,7 +52,10 @@ def list_sim_clusters(
         ).where(PhotoAlbum.album_id == album)
     rows = session.execute(
         count_stmt.group_by(SimCluster.id, SimCluster.label).order_by(
-            func.count(PhotoSimCluster.photo_id).desc()
+            # Pin the catch-all "Unclustered" set last regardless of its size;
+            # real visual groups come first, ordered by photo count descending.
+            case((SimCluster.label == UNCLUSTERED_LABEL, 1), else_=0),
+            func.count(PhotoSimCluster.photo_id).desc(),
         )
     ).all()
 
@@ -74,11 +78,26 @@ def list_sim_clusters(
     for names in names_by_cluster.values():
         names.sort()
 
+    # Drive ids for the cover photos, so a cover whose local thumb_data was
+    # dropped still renders (from Drive).
+    cover_ids = [cover for _, _, cover, _ in rows if cover is not None]
+    drive_by_photo: dict[int, str | None] = {}
+    if cover_ids:
+        drive_by_photo = {
+            pid: drive
+            for pid, drive in session.execute(
+                select(Photo.id, Photo.drive_file_id).where(
+                    Photo.id.in_(cover_ids)
+                )
+            ).all()
+        }
+
     return [
         SimClusterOut(
             id=cid,
             label=label,
             cover_photo_id=cover_photo_id,
+            cover_drive_file_id=drive_by_photo.get(cover_photo_id),
             photo_count=photo_count,
             person_names=names_by_cluster.get(cid, []),
         )
@@ -108,7 +127,12 @@ def list_sim_cluster_photos(
         stmt = stmt.join(
             PhotoAlbum, PhotoAlbum.photo_id == Photo.id
         ).where(PhotoAlbum.album_id == album)
-    photos = session.execute(stmt.order_by(Photo.id)).scalars().all()
+    photos = session.execute(
+        stmt.order_by(
+            func.coalesce(Photo.taken_at, Photo.scanned_at).desc().nulls_last(),
+            Photo.id.desc(),
+        )
+    ).scalars().all()
     return list(photos)
 
 
@@ -139,6 +163,7 @@ def similar_photos(
         select(
             ImageEmbedding.photo_id,
             distance,
+            Photo.path,
             Photo.thumb_path,
             Photo.drive_file_id,
         )
@@ -155,8 +180,9 @@ def similar_photos(
         SimilarPhoto(
             photo_id=pid,
             distance=float(dist),
+            path=path,
             thumb_path=thumb_path,
             drive_file_id=drive_file_id,
         )
-        for pid, dist, thumb_path, drive_file_id in rows
+        for pid, dist, path, thumb_path, drive_file_id in rows
     ]

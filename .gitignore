@@ -21,3 +21,6 @@ frontend/shot.mjs
 
 # local compose secrets (Neon URL)
 .env
+
+# Local DB blob backups (face crops) — never commit
+backups/

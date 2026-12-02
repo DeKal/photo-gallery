@@ -35,6 +35,11 @@ class Photo(Base):
     favorite: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # Admin soft-hide (reversible): hidden photos drop out of the default
+    # library/album listings but stay in the DB. Mirrors Person.hidden.
+    hidden: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
 
 class ImageEmbedding(Base):
@@ -55,6 +60,10 @@ class Face(Base):
     det_score: Mapped[float] = mapped_column(Float)
     vec: Mapped[list[float]] = mapped_column(Vector(512))
     thumb_path: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Focus measure (variance of the Laplacian over the grayscale crop), set at
+    # scan time. Cheap, non-deferred column so clustering can filter out blurry
+    # faces without decoding every crop. Null for faces indexed before 008.
+    sharpness: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Cropped-face JPEG bytes stored in-DB (see Photo.thumb_data). Deferred for
     # the same reason: only /face-thumb reads it, one row at a time.
     thumb_data: Mapped[bytes | None] = mapped_column(
@@ -96,6 +105,12 @@ class SimCluster(Base):
     label: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
+# Label of the catch-all sim-cluster that collects HDBSCAN noise (photos that
+# join no visual group). Lives here (no ML deps) so both the clusterer and the
+# slim api can reference it without importing numpy/hdbscan.
+UNCLUSTERED_LABEL = "Unclustered"
+
+
 class PhotoSimCluster(Base):
     __tablename__ = "photo_sim_cluster"
 
@@ -118,6 +133,9 @@ class Scan(Base):
     album_id: Mapped[int | None] = mapped_column(
         ForeignKey("albums.id"), nullable=True
     )
+    # Optional Drive folder to map local scan files to by basename (no download),
+    # so new photos carry a drive_file_id and the UI can serve them from Drive.
+    drive_url: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class Album(Base):
@@ -147,3 +165,18 @@ class PhotoAlbum(Base):
     album_id: Mapped[int] = mapped_column(
         ForeignKey("albums.id"), primary_key=True
     )
+
+
+class User(Base):
+    """A login account. Only the admin is seeded (scripts/seed_admin.py).
+
+    ``password_hash`` holds a PBKDF2-SHA256 digest (see app/auth.py); the
+    plaintext password is never stored.
+    """
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(nullable=True)

@@ -1,5 +1,7 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import Icon from "./Icon";
+import LoginDialog from "./LoginDialog";
+import { useAuth } from "../auth";
 
 export type NavKey = "all" | "people" | "similar" | "hidden" | "albums";
 
@@ -31,6 +33,8 @@ const NAV: { key: NavKey; label: string; icon: string }[] = [
 // footer links are decorative (as in the mock); refresh + Scan/Import are wired.
 export default function AppShell({ nav, onNav, onImportFolder, children }: Props) {
   const peopleActive = nav === "people" || nav === "hidden";
+  const { isAdmin, username, logout } = useAuth();
+  const [showLogin, setShowLogin] = useState(false);
 
   return (
     <div className="min-h-screen flex flex-col font-body-md overflow-x-hidden">
@@ -53,23 +57,52 @@ export default function AppShell({ nav, onNav, onImportFolder, children }: Props
               </p>
             </div>
           </div>
+
+          {/* Auth control */}
+          {isAdmin ? (
+            <div className="flex items-center gap-space-sm">
+              <span className="hidden sm:flex items-center gap-1.5 text-label-md font-label-md text-on-surface-variant">
+                <Icon name="shield_person" className="text-lg text-primary" />
+                {username}
+              </span>
+              <button
+                onClick={logout}
+                className="flex items-center gap-1.5 h-9 px-space-md rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface text-label-md font-label-md transition-colors"
+              >
+                <Icon name="logout" className="text-lg" />
+                <span className="hidden sm:inline">Sign out</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={() => setShowLogin(true)}
+              className="flex items-center gap-1.5 h-9 px-space-md rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface text-label-md font-label-md transition-colors"
+            >
+              <Icon name="lock" className="text-lg" />
+              <span className="hidden sm:inline">Sign in</span>
+            </button>
+          )}
         </div>
       </header>
+
+      {showLogin && <LoginDialog onClose={() => setShowLogin(false)} />}
 
       {/* SIDE NAV + CONTENT */}
       <div className="flex-1 flex overflow-hidden">
         <aside className="hidden md:flex flex-col h-[calc(100vh-4rem)] p-space-md w-64 shrink-0 bg-surface-container-lowest border-r border-outline-variant">
           {/* Rail header */}
           <div className="flex flex-col gap-space-lg">
-            <div className="flex items-center gap-space-sm px-space-sm pt-space-xs">
-              <div className="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-primary ring-1 ring-outline-variant">
-                <Icon name="dns" className="text-lg" />
+            {onImportFolder && (
+              <div className="flex items-center gap-space-sm px-space-sm pt-space-xs">
+                <div className="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-primary ring-1 ring-outline-variant">
+                  <Icon name="dns" className="text-lg" />
+                </div>
+                <div>
+                  <p className="text-label-md font-label-md font-semibold text-on-surface">Local Archive</p>
+                  <p className="text-body-sm font-body-sm text-outline">Direct drive indexing</p>
+                </div>
               </div>
-              <div>
-                <p className="text-label-md font-label-md font-semibold text-on-surface">Local Archive</p>
-                <p className="text-body-sm font-body-sm text-outline">Direct drive indexing</p>
-              </div>
-            </div>
+            )}
             {onImportFolder && (
               <button
                 onClick={onImportFolder}
@@ -106,7 +139,8 @@ export default function AppShell({ nav, onNav, onImportFolder, children }: Props
         <main className="flex-1 flex flex-col overflow-y-auto custom-scroll relative pb-16 md:pb-0">{children}</main>
       </div>
 
-      {/* MOBILE BOTTOM NAV — the side rail is md+ only, so phones navigate here. */}
+      {/* MOBILE BOTTOM NAV — the side rail is md+ only, so phones navigate here.
+          Import/scan is intentionally absent (not done on mobile). */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 flex items-stretch bg-surface-container-low/95 backdrop-blur-lg border-t border-outline-variant pb-[env(safe-area-inset-bottom)]">
         {NAV.map((item) => {
           const active = item.key === nav || (item.key === "people" && peopleActive);
@@ -124,16 +158,6 @@ export default function AppShell({ nav, onNav, onImportFolder, children }: Props
             </button>
           );
         })}
-        {onImportFolder && (
-          <button
-            onClick={onImportFolder}
-            aria-label="Import Folder"
-            className="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 min-h-[56px] text-on-surface-variant active:scale-[0.97] transition-colors"
-          >
-            <Icon name="add_circle" className="text-xl text-primary" />
-            <span className="text-[10px] font-medium leading-none">Import</span>
-          </button>
-        )}
       </nav>
     </div>
   );

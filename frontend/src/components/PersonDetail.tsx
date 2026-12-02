@@ -1,28 +1,33 @@
 import { useEffect, useState } from "react";
+import { Helmet } from "react-helmet-async";
 import {
   getPerson,
   getPersonPhotos,
   getPersonFaces,
+  getPhoto,
   downloadFaceCrop,
   setPersonCover,
   renamePerson,
   faceThumbUrl,
   thumbSources,
+  baseName,
   type Person,
   type Photo,
   type Face,
 } from "../api";
 import ImgWithFallback from "./ImgWithFallback";
 import Lightbox from "./Lightbox";
+import LoadingPill from "./LoadingPill";
 import { usePhotoParam } from "../useRouteState";
 import Icon from "./Icon";
+import { useCan } from "../auth";
 
 interface Props {
   personId: number;
   // When set, photos/faces/counts are scoped to this album.
   album?: number;
   onBack: () => void;
-  onChanged: () => void;
+  onChanged: (updated: Person) => void;
   onOpenPerson?: (id: number) => void;
   onOpenSimilar?: (id: number) => void;
 }
@@ -59,10 +64,16 @@ const photoPlaceholder = (
 // controls from the mock (Export Face Crops, Filter by Date, search, sort,
 // density, meta tags) are shown inert to match the layout.
 export default function PersonDetail({ personId, album, onBack, onChanged, onOpenPerson, onOpenSimilar }: Props) {
+  const canRename = useCan("personRename");
+  const canSetCover = useCan("personCover");
   const [person, setPerson] = useState<Person | null>(null);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [faces, setFaces] = useState<Face[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingPhotos, setLoadingPhotos] = useState(true);
+  const [facesOpen, setFacesOpen] = useState(false);
+  const [facesLoaded, setFacesLoaded] = useState(false);
+  const [loadingFaces, setLoadingFaces] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -70,6 +81,12 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
   const [showAllFaces, setShowAllFaces] = useState(false);
   const [openPhoto, setOpenPhoto] = usePhotoParam();
   const [exporting, setExporting] = useState(false);
+  // Deep link to ?photo that isn't in this person's loaded set (e.g. the photo
+  // is scoped out by album, or the link was shared out of context): once the
+  // person's own photos have loaded and it's still absent, fetch that one photo
+  // so the lightbox opens standalone instead of silently not opening.
+  const [standalone, setStandalone] = useState<Photo | null>(null);
+  const [standaloneError, setStandaloneError] = useState(false);
 
   // Download the person's current cover face crop. Falls back to the best
   // member face if no cover is set yet.
@@ -87,13 +104,14 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
     }
   }
 
+  // Load person metadata first so the hero paints immediately, then the photo
+  // grid. Faces (the cover-face picker) are deferred until the user asks for
+  // them — they're the heaviest list and rarely needed on every visit.
   useEffect(() => {
     setLoading(true);
-    Promise.all([getPerson(personId, album), getPersonPhotos(personId, album), getPersonFaces(personId, album)])
-      .then(([p, ph, fc]) => {
+    getPerson(personId, album)
+      .then((p) => {
         setPerson(p);
-        setPhotos(ph);
-        setFaces(fc);
         setName(p.name ?? "");
         setError(null);
       })
@@ -101,13 +119,85 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
       .finally(() => setLoading(false));
   }, [personId, album]);
 
+  useEffect(() => {
+    setLoadingPhotos(true);
+    getPersonPhotos(personId, album)
+      .then((ph) => setPhotos(ph))
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setLoadingPhotos(false));
+  }, [personId, album]);
+
+  // Reset the lazy faces panel whenever we switch person/album.
+  useEffect(() => {
+    setFaces([]);
+    setFacesOpen(false);
+    setFacesLoaded(false);
+    setShowAllFaces(false);
+  }, [personId, album]);
+
+  // Resolve a deep-linked photo that isn't among this person's photos. Wait for
+  // the person's list to finish loading first (so an in-set photo just opens
+  // from the list); only then fetch the odd one out.
+  useEffect(() => {
+    if (openPhoto == null) {
+      setStandalone(null);
+      setStandaloneError(false);
+      return;
+    }
+    if (loadingPhotos) return;
+    if (photos.some((p) => p.id === openPhoto)) {
+      setStandalone(null);
+      setStandaloneError(false);
+      return;
+    }
+    if (standalone?.id === openPhoto) return;
+    let live = true;
+    setStandaloneError(false);
+    getPhoto(openPhoto)
+      .then((p) => {
+        if (live) setStandalone(p);
+      })
+      .catch(() => {
+        if (live) {
+          setStandalone(null);
+          setStandaloneError(true);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [openPhoto, photos, loadingPhotos, standalone?.id]);
+
+  async function loadFaces() {
+    if (facesLoaded || loadingFaces) return;
+    setLoadingFaces(true);
+    try {
+      const fc = await getPersonFaces(personId, album);
+      setFaces(fc);
+      setFacesLoaded(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingFaces(false);
+    }
+  }
+
+  function toggleFaces() {
+    setFacesOpen((v) => {
+      const next = !v;
+      if (next) void loadFaces();
+      return next;
+    });
+  }
+
   async function save() {
     if (!name.trim()) return;
     setSaving(true);
     try {
       await renamePerson(personId, name.trim());
-      setPerson((p) => (p ? { ...p, name: name.trim() } : p));
-      onChanged();
+      const updated = person ? { ...person, name: name.trim() } : null;
+      setPerson(updated);
+      if (updated) onChanged(updated);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -122,7 +212,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
       const updated = await setPersonCover(personId, faceId);
       setPerson(updated);
       setFaces((prev) => prev.map((f) => ({ ...f, is_cover: f.id === faceId })));
-      onChanged();
+      onChanged(updated);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -135,6 +225,13 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
 
   return (
     <div className="flex-1 bg-darkroom-glow relative p-margin-md lg:p-margin-lg pb-32">
+      {person?.name && (
+        <Helmet>
+          <title>{person.name}</title>
+          <meta property="og:title" content={person.name} />
+          <meta name="twitter:title" content={person.name} />
+        </Helmet>
+      )}
       <div className="w-full space-y-space-xl">
         {/* Sub-nav header */}
         <div className="flex items-center justify-between flex-wrap gap-space-md">
@@ -145,21 +242,6 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
             <Icon name="arrow_back" className="text-[18px]" />
             <span>Back to People</span>
           </button>
-          <div className="flex items-center gap-space-sm">
-            <button
-              data-testid="export-faces-btn"
-              onClick={() => void downloadCurrentFace()}
-              disabled={exporting || loading || !person || (person.cover_face_id == null && faces.length === 0)}
-              title="Download the current cover face crop"
-              className="px-space-md py-1.5 rounded-xl border border-outline-variant bg-surface-container text-on-surface-variant hover:text-on-surface hover:border-outline text-label-md font-label-md flex items-center gap-space-xs transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-            >
-              <Icon name={exporting ? "progress_activity" : "download"} className={`text-[18px] ${exporting ? "animate-spin" : ""}`} />
-              <span className="hidden sm:inline">{exporting ? "Downloading…" : "Download Face"}</span>
-            </button>
-            <span className="p-1.5 rounded-xl border border-outline-variant bg-surface-container text-on-surface-variant opacity-60 cursor-default">
-              <Icon name="more_vert" className="text-[18px]" />
-            </span>
-          </div>
         </div>
 
         {error && (
@@ -168,7 +250,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
             {error}
           </div>
         )}
-        {loading && <div className="text-outline py-12 text-center">Loading person…</div>}
+        {loading && <LoadingPill />}
 
         {person && (
           <>
@@ -186,24 +268,23 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                       placeholder={facePlaceholder}
                     />
                   </div>
+                  <button
+                    data-testid="export-faces-btn"
+                    onClick={() => void downloadCurrentFace()}
+                    disabled={exporting || loading || !person || (person.cover_face_id == null && faces.length === 0)}
+                    title="Download the current cover face crop"
+                    className="absolute top-2 right-2 w-8 h-8 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-white/10 text-on-surface-variant hover:text-white hover:border-white/30 flex items-center justify-center transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <Icon name={exporting ? "progress_activity" : "download"} className={`text-[16px] ${exporting ? "animate-spin" : ""}`} />
+                  </button>
                   <div className="absolute bottom-2 right-2 bg-surface-container-lowest/80 backdrop-blur-md px-2 py-0.5 rounded-md border border-white/10 text-[11px] font-mono text-primary flex items-center gap-1">
                     <Icon name="verified" className="text-[12px]" style={{ fontVariationSettings: "'FILL' 1" }} />
-                    <span>Primary</span>
+                    <span>Verified</span>
                   </div>
                 </div>
 
                 {/* Detail block */}
                 <div className="flex-1 space-y-space-md min-w-0">
-                  <div className="flex flex-wrap items-center gap-space-xs">
-                    <span className="px-space-sm py-0.5 rounded-full text-label-sm font-label-sm bg-primary/10 border border-primary/25 text-primary flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
-                      {person.name ? "Identified Subject" : "Unidentified Subject"}
-                    </span>
-                    <span className="px-space-sm py-0.5 rounded-full text-label-sm font-label-sm bg-surface-container-high border border-outline-variant text-outline font-mono">
-                      Cluster #{person.id}
-                    </span>
-                  </div>
-
                   <div>
                     <h1 className="text-headline-md font-headline-lg font-bold text-white tracking-tight">{displayName}</h1>
                     <p className="text-body-sm font-body-sm text-outline mt-1">
@@ -213,8 +294,9 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                   </div>
 
                   {/* Inline rename */}
-                  <div className="flex flex-wrap items-center gap-space-sm pt-1">
-                    <div className="relative flex-1 min-w-[240px] max-w-sm">
+                  {canRename && (
+                  <div className="flex items-center gap-space-sm pt-1">
+                    <div className="relative flex-1 min-w-0 max-w-sm">
                       <input
                         type="text"
                         data-testid="person-name-input"
@@ -231,26 +313,40 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                       data-testid="person-save-btn"
                       onClick={() => void save()}
                       disabled={saving || !name.trim()}
-                      className="h-11 px-5 rounded-xl btn-gradient text-white font-medium text-label-md font-label-md active:scale-[0.98] transition-all disabled:opacity-45 disabled:cursor-not-allowed"
+                      className="shrink-0 h-11 px-5 rounded-xl btn-gradient text-white font-medium text-label-md font-label-md active:scale-[0.98] transition-all disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       {saving ? "Saving…" : "Save"}
                     </button>
-                    <button
-                      disabled
-                      title="needs face-level selection (future)"
-                      className="h-11 px-4 rounded-xl border border-outline-variant bg-surface-container-low text-on-surface-variant text-label-md font-label-md opacity-45 cursor-not-allowed flex items-center gap-1.5"
-                    >
-                      <Icon name="call_split" className="text-[16px]" />
-                      <span>Merge / Split…</span>
-                    </button>
                   </div>
+                  )}
+
+                  {/* Lazy cover-face picker toggle — faces are fetched only on
+                      first open so the page paints without waiting for them.
+                      Choosing a cover face is a safe display-only pick, so it's
+                      open to everyone (only rename above is admin-gated). */}
+                  {canSetCover && person.face_count > 1 && (
+                    <button
+                      data-testid="toggle-faces"
+                      onClick={toggleFaces}
+                      className="flex items-center gap-1 text-label-sm font-label-md text-primary hover:text-white transition-colors"
+                    >
+                      <Icon name={facesOpen ? "expand_less" : "tune"} className="text-[15px]" />
+                      {loadingFaces ? "Loading faces…" : facesOpen ? "Hide cover face options" : "Change cover face"}
+                    </button>
+                  )}
                 </div>
               </div>
-            </section>
 
-            {/* Cover face picker */}
-            {faces.length > 1 && (
-              <section className="p-5 rounded-2xl bg-surface-container border border-outline-variant" data-testid="face-picker">
+              {/* Cover face picker — merged into the hero card, revealed by the
+                  "Change cover face" toggle above. */}
+              {facesOpen && (
+                <div className="mt-space-lg pt-space-lg border-t border-outline-variant relative z-10" data-testid="face-picker">
+                {loadingFaces ? (
+                  <div className="py-6 flex justify-center"><LoadingPill /></div>
+                ) : faces.length === 0 ? (
+                  <div className="text-outline py-6 text-center text-body-sm">No faces to choose from.</div>
+                ) : (
+                  <>
                 <div className="flex items-center justify-between mb-space-md gap-space-md">
                   <div>
                     <h2 className="text-label-md font-label-md font-semibold text-on-surface flex items-center gap-2">
@@ -311,8 +407,11 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                     </button>
                   ))}
                 </div>
-              </section>
-            )}
+                  </>
+                )}
+                </div>
+              )}
+            </section>
 
             {/* Gallery */}
             <section className="space-y-space-md">
@@ -325,7 +424,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                     {photos.length}
                   </span>
                 </div>
-                <div className="flex items-center bg-surface-container rounded-lg border border-outline-variant p-0.5">
+                <div className="self-start sm:self-auto flex items-center bg-surface-container rounded-lg border border-outline-variant p-0.5">
                   <span className="p-1 rounded bg-surface-container-high text-primary" title="Dense grid">
                     <Icon name="grid_view" className="text-[16px]" />
                   </span>
@@ -335,7 +434,8 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                 </div>
               </div>
 
-              {!loading && photos.length === 0 && (
+              {loadingPhotos && photos.length === 0 && <LoadingPill />}
+              {!loadingPhotos && photos.length === 0 && (
                 <div className="text-outline py-12 text-center">No photos for this person.</div>
               )}
 
@@ -370,17 +470,55 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
         )}
       </div>
 
-      {(() => {
+      {openPhoto != null && (() => {
         const pid = photos.map((p) => p.id);
-        const idx = openPhoto != null ? pid.indexOf(openPhoto) : -1;
-        if (idx < 0) return null;
+        const pos = pid.indexOf(openPhoto);
+        const inList = pos >= 0;
+
+        // Photo not in this person's set: wait for the list, then open the
+        // single fetched photo (spinner meanwhile, error if it doesn't exist).
+        if (!inList) {
+          if (loadingPhotos && standalone?.id !== openPhoto) return null;
+          const ready = standalone?.id === openPhoto;
+          if (!ready) {
+            return (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
+                {standaloneError ? (
+                  <div className="flex flex-col items-center gap-space-md text-center px-6">
+                    <Icon name="broken_image" className="text-[40px] text-outline" />
+                    <p className="text-body-md text-on-surface-variant">Photo not found.</p>
+                    <button
+                      onClick={() => setOpenPhoto(null)}
+                      className="h-10 px-4 rounded-xl bg-surface-container-high border border-outline-variant text-on-surface text-label-md font-label-md hover:border-primary/50 transition-all"
+                    >
+                      Close
+                    </button>
+                  </div>
+                ) : (
+                  <LoadingPill />
+                )}
+              </div>
+            );
+          }
+        }
+
+        const sa = !inList && standalone?.id === openPhoto ? standalone : null;
+        const lbIds = inList ? pid : [openPhoto];
+        const lbIndex = inList ? pos : 0;
+        const lbDriveIds = sa
+          ? { [openPhoto]: sa.drive_file_id ?? null }
+          : Object.fromEntries(photos.map((p) => [p.id, p.drive_file_id ?? null]));
+        const lbNames = sa
+          ? { [openPhoto]: baseName(sa.path) }
+          : Object.fromEntries(photos.map((p) => [p.id, baseName(p.path)]));
         return (
           <Lightbox
-            ids={pid}
-            index={idx}
-            onIndexChange={(i) => setOpenPhoto(pid[i] ?? null)}
+            ids={lbIds}
+            index={lbIndex}
+            onIndexChange={(i) => setOpenPhoto(lbIds[i] ?? null)}
             onClose={() => setOpenPhoto(null)}
-            driveIds={Object.fromEntries(photos.map((p) => [p.id, p.drive_file_id ?? null]))}
+            driveIds={lbDriveIds}
+            names={lbNames}
             onOpenPerson={
               onOpenPerson
                 ? (p) => {

@@ -148,8 +148,12 @@ def main() -> int:
         s.add(f)
     s.commit()
 
+    # Snapshot assignments before the incremental run to prove it only adds.
+    before = {(fp.face_id, fp.person_id) for fp in s.query(FacePerson).all()}
+
     r2 = cluster_faces(s)
-    print("run2:", r2)
+    print("run2 (incremental):", r2)
+    assert r2["mode"] == "incremental", r2
 
     alice = s.get(Person, pa_id)
     bob = s.get(Person, pb_id)
@@ -172,6 +176,30 @@ def main() -> int:
     assert len(auto) == 1, f"expected exactly 1 new auto person, got {len(auto)}"
     print("new auto person faces:",
           s.query(FacePerson).filter(FacePerson.person_id == auto[0].id).count())
+
+    # Incremental must only ADD assignments — every pre-run pair still present.
+    after = {(fp.face_id, fp.person_id) for fp in s.query(FacePerson).all()}
+    removed = before - after
+    assert not removed, f"incremental changed existing assignments: {removed}"
+    assert len(after) == len(before) + 9, (
+        f"expected +9 new assignments (4 A + 5 D), got {len(after) - len(before)}"
+    )
+
+    # Full rebuild still works: curated persons survive, D re-forms as an auto.
+    r3 = cluster_faces(s, full=True)
+    print("run3 (full):", r3)
+    assert r3["mode"] == "full", r3
+    alice = s.get(Person, pa_id)
+    bob = s.get(Person, pb_id)
+    assert alice is not None and alice.name == "Alice", "full rebuild lost Alice"
+    assert bob is not None and bob.hidden is True, "full rebuild lost hidden Bob"
+    assert (
+        s.query(FacePerson).filter(FacePerson.person_id == alice.id).count() == 16
+    ), "full rebuild changed Alice's membership"
+    auto = s.query(Person).filter(
+        Person.locked.is_(False), Person.name.is_(None)
+    ).all()
+    assert len(auto) == 1, f"full rebuild: expected 1 auto person, got {len(auto)}"
 
     s.close()
     print("\nALL ASSERTIONS PASSED — locked state survives re-cluster.")

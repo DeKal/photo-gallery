@@ -1,12 +1,43 @@
 // Typed REST client for the photo-clustering backend.
 //
-// In production the app is served behind an nginx gateway that proxies every
-// backend path to the right service (ML/media -> native worker, the rest -> the
-// api container), so BASE defaults to "" (same origin). For the direct-dev
+// In production the app is served behind a gateway that proxies every backend
+// path (mounted under /api) to the right service (ML/media -> native worker,
+// the rest -> the api container), so BASE defaults to "/api" (same origin,
+// path-based routing so the SPA can own the root paths). For the direct-dev
 // workflow (Vite on :5173, backends on their own ports) set VITE_API_BASE —
 // e.g. http://localhost:8000 for the combined app.
 export const BASE: string =
-  (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
+  (import.meta.env.VITE_API_BASE as string | undefined) ?? "/api";
+
+// ---- Auth token ----------------------------------------------------------
+// The admin session token (from POST /auth/login) is kept in localStorage and
+// attached as a Bearer header to every request. Anonymous visitors have no
+// token and so can only reach the public (read) endpoints.
+const TOKEN_KEY = "photo_auth_token";
+
+export function getToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token: string): void {
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    // Private-mode / storage-disabled: session just won't persist a reload.
+  }
+}
+
+export function clearToken(): void {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 // ---- Types ---------------------------------------------------------------
 
@@ -53,6 +84,7 @@ export interface SimCluster {
   id: number;
   label: string | null;
   cover_photo_id: number | null;
+  cover_drive_file_id?: string | null;
   photo_count: number;
   person_names: string[];
 }
@@ -60,6 +92,7 @@ export interface SimCluster {
 export interface SimilarPhoto {
   photo_id: number;
   distance: number;
+  path?: string | null;
   thumb_path: string | null;
   drive_file_id?: string | null;
 }
@@ -72,9 +105,14 @@ export interface FaceMoveResult {
 // ---- Low-level helpers ---------------------------------------------------
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getToken();
   const res = await fetch(`${BASE}${path}`, {
-    headers: { "Content-Type": "application/json" },
     ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...init?.headers,
+    },
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
@@ -83,6 +121,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Some endpoints may return empty bodies.
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
+}
+
+// ---- Auth ----------------------------------------------------------------
+
+export function login(username: string, password: string): Promise<{ token: string; username: string }> {
+  return request("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function getMe(): Promise<{ username: string }> {
+  return request("/auth/me");
 }
 
 // ---- Media URL helpers ---------------------------------------------------
@@ -106,12 +157,18 @@ export function imageUrl(photoId: number): string {
 // normal share link (drive.google.com/file/d/ID/view) is an HTML page and will
 // not embed.
 
-export function driveThumbUrl(fileId: string, size = 1000): string {
+export function driveThumbUrl(fileId: string, size = 500): string {
   return `https://drive.google.com/thumbnail?id=${fileId}&sz=w${size}`;
 }
 
 export function driveImageUrl(fileId: string, size = 2000): string {
   return `https://lh3.googleusercontent.com/d/${fileId}=w${size}`;
+}
+
+// Full-resolution original (no downscale) — used for Download, not display.
+// `=s0` asks Drive for the image at its original dimensions.
+export function driveOriginalUrl(fileId: string): string {
+  return `https://lh3.googleusercontent.com/d/${fileId}=s0`;
 }
 
 // Candidate sources for ImgWithFallback / the lightbox: Drive first (when the
@@ -120,31 +177,55 @@ export function driveImageUrl(fileId: string, size = 2000): string {
 export function thumbSources(
   photoId: number,
   driveFileId?: string | null,
+  size = 500,
 ): string[] {
   return driveFileId
-    ? [driveThumbUrl(driveFileId), thumbUrl(photoId)]
+    ? [driveThumbUrl(driveFileId, size), thumbUrl(photoId)]
     : [thumbUrl(photoId)];
 }
 
 export function imageSources(
   photoId: number,
   driveFileId?: string | null,
+  size = 2000,
 ): string[] {
   return driveFileId
-    ? [driveImageUrl(driveFileId), imageUrl(photoId)]
+    ? [driveImageUrl(driveFileId, size), imageUrl(photoId)]
     : [imageUrl(photoId)];
+}
+
+// Sources for the Download action: a ~2MB Drive render (w2048) first, then the
+// local stored original as fallback. Larger than the display render but capped
+// so downloads aren't the full ~20MB original.
+export function downloadSources(
+  photoId: number,
+  driveFileId?: string | null,
+): string[] {
+  return driveFileId
+    ? [driveImageUrl(driveFileId, 4096), imageUrl(photoId)]
+    : [imageUrl(photoId)];
+}
+
+// The Drive/original filename for a photo, derived from its stored path (which
+// every listing already returns) — so downloads save under the real name
+// without an extra request.
+export function baseName(path?: string | null): string {
+  if (!path) return "";
+  return path.split(/[\\/]/).pop() || "";
 }
 
 // Download the full-resolution photo to the user's disk. Tries each candidate
 // source in turn, fetching the bytes and saving them via a temporary <a>. Drive
 // (lh3.googleusercontent.com) may block cross-origin fetches with CORS; if every
 // source fails we open the first URL in a new tab so the user can save it
-// manually.
+// manually. `name` (the original Drive filename) is used as the saved filename.
 export async function downloadPhoto(
   photoId: number,
   driveFileId?: string | null,
+  name?: string | null,
 ): Promise<void> {
-  const srcs = imageSources(photoId, driveFileId);
+  const filename = name || `photo-${photoId}.jpg`;
+  const srcs = downloadSources(photoId, driveFileId);
   for (const src of srcs) {
     try {
       const res = await fetch(src, { referrerPolicy: "no-referrer" });
@@ -153,7 +234,7 @@ export async function downloadPhoto(
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `photo-${photoId}.jpg`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -168,12 +249,13 @@ export async function downloadPhoto(
 
 // ---- Scan ----------------------------------------------------------------
 
-export function startScan(rootPath: string, albumName?: string): Promise<{ scan_id: number }> {
+export function startScan(rootPath: string, albumName?: string, driveUrl?: string): Promise<{ scan_id: number }> {
   return request("/scan", {
     method: "POST",
     body: JSON.stringify({
       root_path: rootPath,
       ...(albumName && albumName.trim() ? { album_name: albumName.trim() } : {}),
+      ...(driveUrl && driveUrl.trim() ? { drive_url: driveUrl.trim() } : {}),
     }),
   });
 }
@@ -182,22 +264,64 @@ export function getScan(id: number): Promise<Scan> {
   return request(`/scan/${id}`);
 }
 
+// Resume a failed/finished scan on the backend, reusing the same scan row (and
+// id). The pipeline is idempotent, so it picks up where the last run left off.
+export function continueScan(id: number): Promise<{ scan_id: number }> {
+  return request(`/scan/${id}/continue`, { method: "POST" });
+}
+
+// The scan currently in flight on the backend (any client), or null. Used on
+// load so an active scan shows even if this browser didn't start it.
+export function getActiveScan(): Promise<Scan | null> {
+  return request(`/scan/active`);
+}
+
 export function pickFolder(): Promise<{ path: string | null }> {
   return request("/pick-folder");
 }
 
-export function cluster(): Promise<ClusterResult> {
-  return request("/cluster", { method: "POST" });
+// Cluster faces into persons (incremental by default — only new/unassigned
+// faces, curated people untouched) and optionally rebuild the visual-similarity
+// clusters. `images` rebuilds the Similar sets (needed after a scan so new
+// photos appear there); `full` forces a global face re-partition.
+export function cluster(
+  opts: { full?: boolean; images?: boolean } = {},
+): Promise<ClusterResult> {
+  const qs = new URLSearchParams();
+  if (opts.full) qs.set("full", "true");
+  if (opts.images) qs.set("images", "true");
+  const s = qs.toString();
+  return request(`/cluster${s ? `?${s}` : ""}`, { method: "POST" });
 }
 
 // ---- Persons -------------------------------------------------------------
 
 // Persons, similarity and their photos/faces can be scoped to a single album
 // (the album-detail view). Omit the album arg for the global library views.
-export function getPersons(includeHidden = false, album?: number): Promise<Person[]> {
+export interface PersonListPage {
+  total: number;
+  items: Person[];
+}
+
+// Paginated like getPhotos: the UI loads people in pages (limit/offset) and
+// filters by name server-side, rather than fetching every cluster at once.
+export function getPersons(
+  opts: {
+    includeHidden?: boolean;
+    hiddenOnly?: boolean;
+    album?: number;
+    q?: string;
+    limit?: number;
+    offset?: number;
+  } = {},
+): Promise<PersonListPage> {
   const qs = new URLSearchParams();
-  if (includeHidden) qs.set("include_hidden", "true");
-  if (album != null) qs.set("album", String(album));
+  if (opts.includeHidden) qs.set("include_hidden", "true");
+  if (opts.hiddenOnly) qs.set("hidden_only", "true");
+  if (opts.album != null) qs.set("album", String(opts.album));
+  if (opts.q && opts.q.trim()) qs.set("q", opts.q.trim());
+  if (opts.limit != null) qs.set("limit", String(opts.limit));
+  if (opts.offset != null) qs.set("offset", String(opts.offset));
   const s = qs.toString();
   return request(`/persons${s ? `?${s}` : ""}`);
 }
@@ -218,8 +342,11 @@ export function getPersonPhotos(id: number, album?: number): Promise<Photo[]> {
   return request(`/persons/${id}/photos${album != null ? `?album=${album}` : ""}`);
 }
 
-export function getPersonFaces(id: number, album?: number): Promise<Face[]> {
-  return request(`/persons/${id}/faces${album != null ? `?album=${album}` : ""}`);
+export function getPersonFaces(id: number, album?: number, limit = 200): Promise<Face[]> {
+  const qs = new URLSearchParams();
+  if (album != null) qs.set("album", String(album));
+  qs.set("limit", String(limit));
+  return request(`/persons/${id}/faces?${qs.toString()}`);
 }
 
 // Download a single face crop (the person's current cover face) to disk.
@@ -315,6 +442,7 @@ export interface PhotoListItem {
   person_count: number;
   persons: PhotoPerson[];
   favorite?: boolean;
+  hidden?: boolean;
 }
 
 export interface PhotoListPage {
@@ -326,6 +454,43 @@ export type PhotoOrder = "newest" | "oldest";
 
 export function getPhotoPersons(photoId: number): Promise<PhotoPerson[]> {
   return request(`/photos/${photoId}/persons`);
+}
+
+// A single photo's basics (path, drive_file_id) — used to render a deep link to
+// a photo that isn't in the currently loaded page/list.
+export function getPhoto(photoId: number): Promise<Photo> {
+  return request(`/photos/${photoId}`);
+}
+
+// One detected face box in a photo. `bbox` is [x1,y1,x2,y2] in the photo's
+// original pixel coords (measured against PhotoFaces.width/height), so the
+// viewer can place it as a percentage over the displayed image. `person_id`
+// is set only for faces that clustered into a non-hidden person (clickable).
+export interface PhotoFace {
+  id: number;
+  bbox: number[];
+  person_id: number | null;
+  person_name: string | null;
+}
+
+export interface PhotoFaces {
+  width: number | null;
+  height: number | null;
+  faces: PhotoFace[];
+}
+
+// Face boxes for one photo, for position tags in the lightbox.
+export function getPhotoFaces(photoId: number): Promise<PhotoFaces> {
+  return request(`/photos/${photoId}/faces`);
+}
+
+// Detach faces from whatever person they're on (mis-tag correction): the faces
+// become unassigned, not moved to a new person.
+export function detachFaces(faceIds: number[]): Promise<{ detached: number }> {
+  return request(`/faces/detach`, {
+    method: "POST",
+    body: JSON.stringify({ face_ids: faceIds }),
+  });
 }
 
 // Favorite (star) state of a single photo, and a setter. The lightbox fetches
@@ -351,11 +516,24 @@ export function getPhotos(
   q = "",
   album?: number,
   favorites = false,
+  opts: { includeHidden?: boolean; hiddenOnly?: boolean } = {},
 ): Promise<PhotoListPage> {
   const qs = q.trim() ? `&q=${encodeURIComponent(q.trim())}` : "";
   const al = album != null ? `&album=${album}` : "";
   const fav = favorites ? `&favorites=true` : "";
-  return request(`/photos?limit=${limit}&offset=${offset}&order=${order}${qs}${al}${fav}`);
+  const inc = opts.includeHidden ? `&include_hidden=true` : "";
+  const hid = opts.hiddenOnly ? `&hidden_only=true` : "";
+  return request(`/photos?limit=${limit}&offset=${offset}&order=${order}${qs}${al}${fav}${inc}${hid}`);
+}
+
+// Admin soft-hide (reversible): a hidden photo drops out of the default
+// library/album listings but stays in the DB. Unhide restores it.
+export function hidePhoto(id: number): Promise<{ id: number; hidden: boolean }> {
+  return request(`/photos/${id}/hide`, { method: "POST" });
+}
+
+export function unhidePhoto(id: number): Promise<{ id: number; hidden: boolean }> {
+  return request(`/photos/${id}/unhide`, { method: "POST" });
 }
 
 // ---- Albums --------------------------------------------------------------
@@ -370,6 +548,12 @@ export interface Album {
 
 export function getAlbums(): Promise<Album[]> {
   return request("/albums");
+}
+
+// A single album's metadata (name/count/cover) — for the detail header, so it
+// shows instantly without waiting on the full album list.
+export function getAlbum(id: number): Promise<Album> {
+  return request(`/albums/${id}`);
 }
 
 // Albums a single photo currently belongs to (for membership toggles).

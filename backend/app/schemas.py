@@ -15,6 +15,23 @@ class ScanRequest(BaseModel):
     # When set, every photo the scan touches (new or already-indexed) is added
     # to the album with this name (created if it does not exist yet).
     album_name: Optional[str] = None
+    # Optional public Drive folder URL for a LOCAL scan: new photos are matched
+    # to Drive file ids by basename (no download) so the UI can serve from Drive.
+    drive_url: Optional[str] = None
+
+
+class LoginRequest(BaseModel):
+    """Request body for ``POST /auth/login``."""
+
+    username: str
+    password: str
+
+
+class TokenOut(BaseModel):
+    """Issued session token plus the authenticated username."""
+
+    token: str
+    username: str
 
 
 class ScanStatus(BaseModel):
@@ -42,6 +59,13 @@ class PersonOut(BaseModel):
     hidden: bool = False
 
 
+class PersonListOut(BaseModel):
+    """A page of the People listing plus the total matching count."""
+
+    total: int
+    items: list[PersonOut]
+
+
 class PhotoOut(BaseModel):
     """A photo in listings (e.g. the photos belonging to a person)."""
 
@@ -58,6 +82,31 @@ class PhotoPerson(BaseModel):
 
     id: int
     name: Optional[str] = None
+
+
+class PhotoFace(BaseModel):
+    """One detected face box in a photo, for position tags in the viewer.
+
+    ``bbox`` is ``[x1, y1, x2, y2]`` in the photo's original pixel coordinates
+    (measured against :attr:`PhotoFacesOut.width`/``height``), so the UI can
+    place the box as a percentage of the displayed image. ``person_id`` is set
+    only when the face clustered into a (non-hidden) person; unassigned faces
+    carry a box but no link. ``id`` is the face row id, so the viewer can detach
+    a mis-tagged face from its person.
+    """
+
+    id: int
+    bbox: list[float]
+    person_id: Optional[int] = None
+    person_name: Optional[str] = None
+
+
+class PhotoFacesOut(BaseModel):
+    """Face boxes for a single photo plus the dims the boxes are measured in."""
+
+    width: Optional[int] = None
+    height: Optional[int] = None
+    faces: list[PhotoFace] = []
 
 
 class PhotoListItem(BaseModel):
@@ -77,6 +126,7 @@ class PhotoListItem(BaseModel):
     person_count: int = 0
     persons: list[PhotoPerson] = []
     favorite: bool = False
+    hidden: bool = False
 
 
 class PhotoListOut(BaseModel):
@@ -92,6 +142,9 @@ class SimClusterOut(BaseModel):
     id: int
     label: Optional[str] = None
     cover_photo_id: Optional[int] = None
+    # Drive id of the cover photo (if any), so the cover renders from Drive when
+    # its local thumb_data has been dropped.
+    cover_drive_file_id: Optional[str] = None
     photo_count: int
     # Distinct names of people appearing in the cluster's photos (for filtering).
     person_names: list[str] = []
@@ -102,6 +155,7 @@ class SimilarPhoto(BaseModel):
 
     photo_id: int
     distance: float
+    path: Optional[str] = None
     thumb_path: Optional[str] = None
     drive_file_id: Optional[str] = None
 
@@ -142,6 +196,16 @@ class MoveFacesRequest(BaseModel):
 
     face_ids: list[int]
     person_id: Optional[int] = None
+
+
+class DetachFacesRequest(BaseModel):
+    """Request body for ``POST /faces/detach``: unassign faces from any person.
+
+    Used to correct a mis-tag — the listed faces are removed from whatever
+    person they were on and left unassigned (not moved to a new person).
+    """
+
+    face_ids: list[int]
 
 
 class AlbumOut(BaseModel):
@@ -187,3 +251,10 @@ class FavoriteOut(BaseModel):
 
     id: int
     favorite: bool
+
+
+class PhotoHiddenOut(BaseModel):
+    """Hidden state of a single photo (after hide/unhide)."""
+
+    id: int
+    hidden: bool

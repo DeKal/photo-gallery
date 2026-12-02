@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getPhotos, getAlbums, removePhotosFromAlbum, setAlbumCover, thumbSources, type Album, type PhotoListItem, type PhotoOrder } from "../api";
+import { getPhotos, getPhoto, getAlbums, removePhotosFromAlbum, setAlbumCover, hidePhoto, unhidePhoto, thumbSources, baseName, type Album, type Photo, type PhotoListItem, type PhotoOrder } from "../api";
 import { usePhotoParam } from "../useRouteState";
 import ImgWithFallback from "./ImgWithFallback";
 import Lightbox from "./Lightbox";
+import LoadingPill from "./LoadingPill";
 import Icon from "./Icon";
+import { useCan } from "../auth";
 
 const PAGE = 120;
 
@@ -49,6 +51,10 @@ export default function AllPhotosGrid({
   // Back button + album title, so the grid drops its own (keeps count + search).
   embedded?: boolean;
 }) {
+  const canSetCover = useCan("albumCover");
+  const canRemovePhoto = useCan("albumRemovePhoto");
+  const canHide = useCan("photoHide");
+  const canShowHidden = useCan("photoShowHidden");
   const [items, setItems] = useState<PhotoListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [order, setOrder] = useState<PhotoOrder>("newest");
@@ -65,11 +71,13 @@ export default function AllPhotosGrid({
   const [albumFilter, setAlbumFilter] = useState<number | null>(null);
   // Narrow the grid to starred photos only.
   const [favorites, setFavorites] = useState(false);
+  // Admin-only review view: list only hidden photos (so they can be unhidden).
+  const [showHidden, setShowHidden] = useState(false);
 
   const albumId = album?.id ?? albumFilter ?? undefined;
   const loadPage = useCallback((offset: number, ord: PhotoOrder, q: string, replace: boolean) => {
     setLoading(true);
-    getPhotos(PAGE, offset, ord, q, albumId, favorites)
+    getPhotos(PAGE, offset, ord, q, albumId, favorites, { hiddenOnly: showHidden })
       .then((page) => {
         setTotal(page.total);
         setItems((prev) => (replace ? page.items : [...prev, ...page.items]));
@@ -77,7 +85,7 @@ export default function AllPhotosGrid({
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false));
-  }, [albumId, favorites]);
+  }, [albumId, favorites, showHidden]);
 
   // Album options for the library-view filter (not needed when album-pinned).
   useEffect(() => {
@@ -98,9 +106,29 @@ export default function AllPhotosGrid({
     }
   };
 
+  // Admin hide/unhide. The current view lists either non-hidden (normal) or
+  // hidden-only photos, so the action always moves a tile out of this view —
+  // drop it optimistically. In the normal view we hide; in the Hidden review
+  // view we unhide.
+  const toggleHidden = async (photoId: number) => {
+    try {
+      if (showHidden) await unhidePhoto(photoId);
+      else await hidePhoto(photoId);
+      setItems((prev) => prev.filter((p) => p.id !== photoId));
+      setTotal((t) => Math.max(0, t - 1));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   // Which member photo is the album cover (highlighted star). Seeded from the
   // album prop, updated optimistically when the user picks a new one.
   const [coverId, setCoverId] = useState<number | null | undefined>(album?.coverPhotoId);
+  // The album detail renders before its name/cover load (straight from the URL),
+  // so keep the highlighted cover in sync when that info arrives.
+  useEffect(() => {
+    setCoverId(album?.coverPhotoId);
+  }, [album?.coverPhotoId]);
   const setCover = async (photoId: number) => {
     if (!album) return;
     try {
@@ -160,6 +188,43 @@ export default function AllPhotosGrid({
     for (const p of items) m[p.id] = p.drive_file_id ?? null;
     return m;
   }, [items]);
+  // Per-id original filename (from path) so a download saves under the real name.
+  const names = useMemo(() => {
+    const m: Record<number, string> = {};
+    for (const p of items) m[p.id] = baseName(p.path);
+    return m;
+  }, [items]);
+
+  // Deep link to a photo that isn't in the loaded page (e.g. /all?photo=865 for
+  // an older photo): fetch its basics so the lightbox has a drive_file_id and
+  // can serve the Drive image instead of the (prod-404) local fallback. While
+  // the fetch is in flight we show a spinner so a direct visit opens straight
+  // into the single-photo view with no blank frame.
+  const [standalone, setStandalone] = useState<Photo | null>(null);
+  const [standaloneError, setStandaloneError] = useState(false);
+  useEffect(() => {
+    if (openPhoto == null || ids.includes(openPhoto)) {
+      setStandalone(null);
+      setStandaloneError(false);
+      return;
+    }
+    if (standalone?.id === openPhoto) return;
+    let live = true;
+    setStandaloneError(false);
+    getPhoto(openPhoto)
+      .then((p) => {
+        if (live) setStandalone(p);
+      })
+      .catch(() => {
+        if (live) {
+          setStandalone(null);
+          setStandaloneError(true);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [openPhoto, ids, standalone?.id]);
 
   return (
     <section className="flex flex-col flex-1">
@@ -176,7 +241,7 @@ export default function AllPhotosGrid({
             </button>
           )}
           {!embedded && (
-            <h1 className="text-headline-md font-headline-md font-semibold text-on-surface tracking-tight">{album ? album.name : "All Photos"}</h1>
+            <h1 className="text-headline-sm md:text-headline-md font-headline-md font-semibold text-on-surface tracking-tight">{album ? album.name : "All Photos"}</h1>
           )}
           <span className="px-space-sm py-0.5 rounded-full bg-surface-container-high border border-outline-variant/40 text-on-surface-variant text-label-sm font-label-sm">
             {total} photos{album || albumFilter != null ? " in album" : " indexed"}
@@ -184,7 +249,23 @@ export default function AllPhotosGrid({
         </div>
 
         <div className="flex flex-wrap items-center gap-space-sm w-full md:w-auto">
-          {!album && (
+          {album ? (
+            // Album-pinned: same dropdown slot as All Photos, but locked to this
+            // album so the toolbar matches the global view.
+            <div className="relative flex-1 min-w-[9rem] md:flex-none">
+              <Icon name="collections_bookmark" className="text-[16px] text-outline absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <select
+                data-testid="album-filter"
+                disabled
+                value="pinned"
+                aria-label={`Album: ${album.name}`}
+                className="w-full h-11 pl-9 pr-8 appearance-none rounded-xl bg-surface-container border border-outline-variant/60 text-on-surface text-label-md font-label-md opacity-90 cursor-not-allowed focus:outline-none"
+              >
+                <option value="pinned">{album.name}</option>
+              </select>
+              <Icon name="expand_more" className="text-[16px] text-outline absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          ) : (
             <div className="relative flex-1 min-w-[9rem] md:flex-none">
               <Icon name="collections_bookmark" className="text-[16px] text-outline absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <select
@@ -215,6 +296,22 @@ export default function AllPhotosGrid({
             <Icon name={favorites ? "star" : "star_border"} className="text-[16px]" />
             <span className="hidden sm:inline">Starred</span>
           </button>
+          {canShowHidden && (
+            <button
+              onClick={() => setShowHidden((h) => !h)}
+              data-testid="hidden-filter"
+              aria-pressed={showHidden}
+              title={showHidden ? "Showing hidden only" : "Show hidden photos"}
+              className={`h-11 w-11 sm:w-auto px-0 sm:px-space-md rounded-xl border text-label-md font-label-md flex items-center justify-center gap-space-xs transition-colors ${
+                showHidden
+                  ? "bg-indigo-400/15 border-indigo-400/40 text-indigo-300 hover:text-indigo-200"
+                  : "bg-surface-container border-outline-variant/60 text-on-surface hover:bg-surface-container-high"
+              }`}
+            >
+              <Icon name={showHidden ? "visibility_off" : "visibility"} className="text-[16px]" />
+              <span className="hidden sm:inline">Hidden</span>
+            </button>
+          )}
           <div className="relative w-full sm:w-80 order-last sm:order-none">
             <Icon name="search" className="text-[18px] text-outline absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -281,8 +378,9 @@ export default function AllPhotosGrid({
                     alt={p.path}
                     placeholder={photoPlaceholder}
                   />
-                  {album && (
+                  {album && (canSetCover || canRemovePhoto) && (
                     <>
+                      {canSetCover && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -297,6 +395,8 @@ export default function AllPhotosGrid({
                       >
                         <Icon name={coverId === p.id ? "check" : "wallpaper"} className="text-base" />
                       </button>
+                      )}
+                      {canRemovePhoto && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -307,9 +407,23 @@ export default function AllPhotosGrid({
                       >
                         <Icon name="close" className="text-base" />
                       </button>
+                      )}
                     </>
                   )}
-                  <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-surface-dim/95 via-surface-dim/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-1.5">
+                  {canHide && (
+                    <button
+                      data-testid="photo-hide"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleHidden(p.id);
+                      }}
+                      title={showHidden ? "Unhide photo" : "Hide photo"}
+                      className={`absolute top-1.5 ${album && canRemovePhoto ? "right-10" : "right-1.5"} w-7 h-7 rounded-full bg-black/60 hover:bg-indigo-500 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all z-10`}
+                    >
+                      <Icon name={showHidden ? "visibility" : "visibility_off"} className="text-base" />
+                    </button>
+                  )}
+                  <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-surface-dim/95 via-surface-dim/60 to-transparent opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity flex flex-col gap-1.5">
                     {p.persons.length > 0 && (
                       <div className="flex flex-wrap gap-1">
                         {p.persons.slice(0, 3).map((pp) => (
@@ -344,7 +458,7 @@ export default function AllPhotosGrid({
           </div>
         ))}
 
-        {hasMore && (
+        {hasMore && items.length > 0 && (
           <div ref={sentinelRef} className="flex justify-center pt-2">
             <button
               onClick={() => loadPage(items.length, order, debounced, false)}
@@ -356,7 +470,7 @@ export default function AllPhotosGrid({
             </button>
           </div>
         )}
-        {loading && items.length === 0 && <div className="text-outline py-12 text-center">Loading photos…</div>}
+        {loading && items.length === 0 && <LoadingPill />}
       </div>
 
       {openPhoto != null && (() => {
@@ -365,17 +479,58 @@ export default function AllPhotosGrid({
         // so the link still works — just without prev/next across the library.
         const pos = ids.indexOf(openPhoto);
         const inList = pos >= 0;
+
+        // Standalone deep link (photo not in the loaded page): wait for its
+        // basics before opening so the viewer shows the Drive image straight
+        // away instead of a blank frame. A direct visit lands here on mount.
+        if (!inList) {
+          const ready = standalone?.id === openPhoto;
+          if (!ready) {
+            return (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
+                {standaloneError ? (
+                  <div className="flex flex-col items-center gap-space-md text-center px-6">
+                    <Icon name="broken_image" className="text-[40px] text-outline" />
+                    <p className="text-body-md text-on-surface-variant">Photo not found.</p>
+                    <button
+                      onClick={() => setOpenPhoto(null)}
+                      className="h-10 px-4 rounded-xl bg-surface-container-high border border-outline-variant text-on-surface text-label-md font-label-md hover:border-primary/50 transition-all"
+                    >
+                      Back to library
+                    </button>
+                  </div>
+                ) : (
+                  <LoadingPill />
+                )}
+              </div>
+            );
+          }
+        }
+
         const lbIds = inList ? ids : [openPhoto];
         const lbIndex = inList ? pos : 0;
+        // For a standalone deep link, supply the fetched photo's Drive id + name
+        // so the image resolves from Drive (the loaded-items maps don't have it).
+        const sa = !inList && standalone?.id === openPhoto ? standalone : null;
+        const lbDriveIds = sa ? { [openPhoto]: sa.drive_file_id ?? null } : driveIds;
+        const lbNames = sa ? { [openPhoto]: baseName(sa.path) } : names;
         return (
           <Lightbox
             ids={lbIds}
             index={lbIndex}
             onIndexChange={(i) => setOpenPhoto(lbIds[i] ?? null)}
             onClose={() => setOpenPhoto(null)}
-            driveIds={driveIds}
+            driveIds={lbDriveIds}
+            names={lbNames}
             canLoadMore={inList && hasMore && !loading}
             onLoadMore={() => loadPage(items.length, order, debounced, false)}
+            canHide={canHide}
+            hiddenView={showHidden}
+            onHidden={(pid) => {
+              setItems((prev) => prev.filter((p) => p.id !== pid));
+              setTotal((t) => Math.max(0, t - 1));
+              setOpenPhoto(null);
+            }}
             onOpenPerson={
               onOpenPerson
                 ? (pid) => {

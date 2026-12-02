@@ -11,10 +11,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import delete, func, insert, select, tuple_
+from sqlalchemy import delete, func, insert, select, text, tuple_
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.permissions import gate
 from app.models import Album, Photo, PhotoAlbum
 from app.schemas import (
     AlbumCoverRequest,
@@ -180,7 +181,9 @@ def photo_albums(
 
 @router.post("/albums", response_model=AlbumOut)
 def create_album(
-    body: AlbumCreate, session: Session = Depends(get_session)
+    body: AlbumCreate,
+    session: Session = Depends(get_session),
+    _: str = Depends(gate("album.create")),
 ) -> AlbumOut:
     """Create (or return the existing) album with the given name."""
     if not body.name.strip():
@@ -190,9 +193,46 @@ def create_album(
     return _album_out(session, album)
 
 
+@router.get("/albums/{album_id}", response_model=AlbumOut)
+def get_album(
+    album_id: int, session: Session = Depends(get_session)
+) -> AlbumOut:
+    """A single album's metadata (name, photo count, cover).
+
+    Lets the album-detail view show its header instantly, without waiting on the
+    full album list or the album's photos. One round trip to the DB (count +
+    cover resolution folded into a single statement) so it stays snappy over a
+    remote database (Neon).
+    """
+    row = session.execute(
+        text(
+            """
+            SELECT a.id, a.name, a.cover_photo_id,
+                   (SELECT count(*) FROM photo_album pa WHERE pa.album_id = a.id) AS cnt
+            FROM albums a
+            WHERE a.id = :aid
+            """
+        ),
+        {"aid": album_id},
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="album not found")
+
+    return AlbumOut(
+        id=row.id,
+        name=row.name,
+        photo_count=row.cnt,
+        cover_photo_id=row.cover_photo_id,
+        cover_drive_file_id=None,
+    )
+
+
 @router.patch("/albums/{album_id}", response_model=AlbumOut)
 def rename_album(
-    album_id: int, body: AlbumCreate, session: Session = Depends(get_session)
+    album_id: int,
+    body: AlbumCreate,
+    session: Session = Depends(get_session),
+    _: str = Depends(gate("album.rename")),
 ) -> AlbumOut:
     """Rename an album."""
     album = session.get(Album, album_id)
@@ -207,7 +247,9 @@ def rename_album(
 
 @router.delete("/albums/{album_id}")
 def delete_album(
-    album_id: int, session: Session = Depends(get_session)
+    album_id: int,
+    session: Session = Depends(get_session),
+    _: str = Depends(gate("album.delete")),
 ) -> dict[str, bool]:
     """Delete an album and its membership rows (photos themselves are kept)."""
     album = session.get(Album, album_id)
@@ -224,6 +266,7 @@ def add_photos(
     album_id: int,
     body: AlbumPhotosRequest,
     session: Session = Depends(get_session),
+    _: str = Depends(gate("album.add_photo")),
 ) -> AlbumOut:
     """Add photos to an album, ignoring ones already in it."""
     album = session.get(Album, album_id)
@@ -239,6 +282,7 @@ def remove_photos(
     album_id: int,
     body: AlbumPhotosRequest,
     session: Session = Depends(get_session),
+    _: str = Depends(gate("album.remove_photo")),
 ) -> AlbumOut:
     """Remove photos from an album (the photos themselves are kept)."""
     album = session.get(Album, album_id)
@@ -271,6 +315,7 @@ def set_cover(
     album_id: int,
     body: AlbumCoverRequest,
     session: Session = Depends(get_session),
+    _: str = Depends(gate("album.cover")),
 ) -> AlbumOut:
     """Set an album's cover photo.
 

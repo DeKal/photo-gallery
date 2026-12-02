@@ -1,20 +1,25 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   imageSources,
-  getPhotoPersons,
+  getPhotoFaces,
+  detachFaces,
   getPhotoFavorite,
   setPhotoFavorite,
+  hidePhoto,
+  unhidePhoto,
   downloadPhoto,
   getAlbums,
   getPhotoAlbums,
   createAlbum,
   addPhotosToAlbum,
   removePhotosFromAlbum,
-  type PhotoPerson,
+  type PhotoFaces,
   type Album,
 } from "../api";
 import Icon from "./Icon";
 import AlbumDialog from "./AlbumDialog";
+import { useCan } from "../auth";
+import { useIsDesktop } from "../useIsDesktop";
 
 interface Props {
   // Ordered list of photo ids the viewer can page through.
@@ -25,6 +30,8 @@ interface Props {
   // Per-id Google Drive file id (when the photo came from Drive). The viewer
   // shows the Drive image and falls back to the local copy if it fails.
   driveIds?: Record<number, string | null>;
+  // Per-id original filename, so Download saves under the real Drive name.
+  names?: Record<number, string>;
   // Click a person tag to open that person. Omit to hide the tags.
   onOpenPerson?: (id: number) => void;
   // Show a "More like this" action that opens visual-similarity for the photo.
@@ -32,6 +39,12 @@ interface Props {
   // When at the last loaded image, fetch the next page instead of dead-ending.
   canLoadMore?: boolean;
   onLoadMore?: () => void;
+  // Admin soft-hide. `canHide` shows the control; `hiddenView` means the host
+  // is the Hidden review view (so the action unhides); `onHidden` fires after a
+  // successful hide/unhide so the host can drop the photo and close.
+  canHide?: boolean;
+  hiddenView?: boolean;
+  onHidden?: (id: number) => void;
 }
 
 // Retry cycles for the full image after all candidates fail (Drive 429s).
@@ -41,7 +54,11 @@ const MAX_FULL_RETRIES = 4;
 // navigation. Click the backdrop or press Escape to dismiss; ←/→ to page.
 // The same viewer is reused by All Photos, People and Similar — it fetches the
 // photo's people itself so every caller gets identical display + actions.
-export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore }: Props) {
+export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, names, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore, canHide, hiddenView, onHidden }: Props) {
+  const canFavorite = useCan("photoFavorite");
+  const canAddToAlbum = useCan("albumAddPhoto");
+  const canMoveFaces = useCan("faceMove");
+  const isDesktop = useIsDesktop();
   const count = ids.length;
   const id = ids[index];
   const hasPrev = index > 0;
@@ -57,6 +74,28 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
       onLoadMore();
     }
   };
+
+  // Touch swipe (mobile): a horizontal drag past the threshold pages prev/next.
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const onTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    touchStart.current = { x: t.clientX, y: t.clientY };
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const s = touchStart.current;
+    touchStart.current = null;
+    if (!s) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - s.x;
+    const dy = t.clientY - s.y;
+    // Horizontal, and clearly more horizontal than vertical (not a scroll).
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
+    if (dx > 0) {
+      if (hasPrev) onIndexChange(index - 1);
+    } else {
+      goNext();
+    }
+  };
   useEffect(() => {
     if (wantNext && index < count - 1) {
       onIndexChange(index + 1);
@@ -64,19 +103,27 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
     }
   }, [count, wantNext, index, onIndexChange]);
 
-  // Who is in this photo (named first). Fetched per-id so the viewer is
-  // self-contained no matter which screen opened it.
-  const [persons, setPersons] = useState<PhotoPerson[]>([]);
+  // Face boxes for the current photo (positions + who each face is), for the
+  // position-tag overlay. Fetched per-id like the people list. Hovering a face
+  // always reveals its box; the Tags button (`showAllTags`) pins every box
+  // visible at once. Resets to hover-only for each new photo.
+  const [faceData, setFaceData] = useState<PhotoFaces | null>(null);
+  const [showAllTags, setShowAllTags] = useState(false);
+  // Which face has its name tag open on mobile (single selection — clicking a
+  // box shows only that one and hides the other boxes). null = none selected.
+  // Reset when the photo changes.
+  const [openTag, setOpenTag] = useState<number | null>(null);
   useEffect(() => {
     if (id == null) return;
     let alive = true;
-    setPersons([]);
-    getPhotoPersons(id)
-      .then((p) => {
-        if (alive) setPersons(p);
+    setFaceData(null);
+    setOpenTag(null);
+    getPhotoFaces(id)
+      .then((f) => {
+        if (alive) setFaceData(f);
       })
       .catch(() => {
-        if (alive) setPersons([]);
+        if (alive) setFaceData(null);
       });
     return () => {
       alive = false;
@@ -112,6 +159,18 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
     }
   };
 
+  // Hide (or unhide, in the Hidden review view) the current photo, then hand
+  // off to the host to drop it from the list and close the viewer.
+  const toggleHide = async () => {
+    try {
+      if (hiddenView) await unhidePhoto(id);
+      else await hidePhoto(id);
+      onHidden?.(id);
+    } catch {
+      flash(hiddenView ? "Could not unhide photo" : "Could not hide photo");
+    }
+  };
+
   // Download + add-to-album actions. The album menu loads albums on open and is
   // dismissed whenever the viewed photo changes; `note` is a transient toast.
   // `memberIds` is which albums the current photo is already in, so the menu can
@@ -132,6 +191,23 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
     setNote(msg);
     if (noteTimer.current) window.clearTimeout(noteTimer.current);
     noteTimer.current = window.setTimeout(() => setNote(null), 2000);
+  };
+
+  // Remove a mis-tagged face from its person: drop the box optimistically and
+  // call the backend; on failure, refetch to restore the true state.
+  const detachFace = async (faceId: number) => {
+    setFaceData((d) =>
+      d ? { ...d, faces: d.faces.filter((x) => x.id !== faceId) } : d,
+    );
+    try {
+      await detachFaces([faceId]);
+      flash("Face removed");
+    } catch {
+      flash("Could not remove face");
+      getPhotoFaces(id)
+        .then(setFaceData)
+        .catch(() => {});
+    }
   };
 
   const toggleAlbumMenu = async () => {
@@ -187,18 +263,44 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
   // Drive-backed photos are shown from Drive first (index 0) and fall back to
   // the local copy on error — hence the per-image source index state.
   const driveId = driveIds?.[id] ?? null;
-  const fullSrcs = imageSources(id, driveId);
+  // A single 3000px render for display on all screens.
+  const viewW = 3000;
+  const fullSrcs = imageSources(id, driveId, viewW);
   const [fullI, setFullI] = useState(0);
   // Retry cycles after every candidate fails — Drive rate-limits (429) full
   // images under a burst; back off and retry rather than hang on the spinner.
   const [fullRetry, setFullRetry] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const fullTimer = useRef<number | null>(null);
+  // Rendered size of the <img> element. The image is object-contain with a
+  // max-width cap, so on phones a wide photo is letterboxed *inside* the
+  // element (element height != image height). The face overlay must line up
+  // with the visible image, not the element box, so we measure the element and
+  // compute the contained image rect from the photo aspect (faceData dims).
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [imgRect, setImgRect] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const el = imgRef.current;
+    if (!el) return;
+    const update = () => setImgRect({ w: el.clientWidth, h: el.clientHeight });
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [loaded, id]);
   useEffect(() => {
     setLoaded(false);
     setFullI(0);
     setFullRetry(0);
   }, [id]);
+  // A cached image can already be decoded (`complete`) before React attaches
+  // the onLoad handler, so onLoad never fires and the img stays stuck at
+  // opacity-0 ("link loaded, but doesn't show"). Flip `loaded` directly when
+  // the element reports it's already decoded. Runs after the reset above.
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) setLoaded(true);
+  }, [id, fullI, fullRetry]);
   useEffect(
     () => () => {
       if (fullTimer.current !== null) window.clearTimeout(fullTimer.current);
@@ -211,10 +313,10 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
       if (nid != null) {
         const img = new Image();
         img.referrerPolicy = "no-referrer";
-        img.src = imageSources(nid, driveIds?.[nid] ?? null)[0];
+        img.src = imageSources(nid, driveIds?.[nid] ?? null, viewW)[0];
       }
     }
-  }, [ids, index, driveIds]);
+  }, [ids, index, driveIds, viewW]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -233,10 +335,33 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
     <div
       data-testid="lightbox"
       onClick={onClose}
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#0b0d12]/90 backdrop-blur-lg cursor-zoom-out"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#0b0d12]/90 backdrop-blur-lg"
     >
       {/* Top-right controls: star, prominent download, close. */}
       <div className="fixed top-4 right-4 z-10 flex items-center gap-2">
+        {onOpenPerson && (
+            <button
+              data-testid="lightbox-toggle-boxes"
+              aria-pressed={showAllTags}
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowAllTags((v) => {
+                  if (v) setOpenTag(null); // turning off clears the open tag
+                  return !v;
+                });
+              }}
+              title={showAllTags ? "Hide face boxes" : "Show face boxes (click a box for the name)"}
+              className={`h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full backdrop-blur-md border font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2 ${
+                showAllTags
+                  ? "bg-indigo-400/15 border-indigo-400/40 text-indigo-300 hover:text-indigo-200"
+                  : "bg-[#171922]/80 border-white/10 text-on-surface hover:text-white hover:border-white/30"
+              }`}
+            >
+              <Icon name="frame_person" className="text-base" />
+              <span className="hidden sm:inline">Tags</span>
+            </button>
+          )}
+        {canFavorite && (
         <button
           data-testid="lightbox-favorite-top"
           aria-pressed={favorite}
@@ -245,26 +370,41 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
             void toggleFavorite();
           }}
           title={favorite ? "Starred" : "Star photo"}
-          className={`h-10 px-space-md rounded-full backdrop-blur-md border font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2 ${
+          className={`h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full backdrop-blur-md border font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2 ${
             favorite
               ? "bg-amber-400/15 border-amber-400/40 text-amber-400 hover:text-amber-300"
               : "bg-[#171922]/80 border-white/10 text-on-surface hover:text-white hover:border-white/30"
           }`}
         >
           <Icon name={favorite ? "star" : "star_border"} className="text-base" />
-          {favorite ? "Starred" : "Star"}
+          <span className="hidden sm:inline">{favorite ? "Starred" : "Star"}</span>
         </button>
+        )}
+        {canHide && (
+        <button
+          data-testid="lightbox-hide"
+          onClick={(e) => {
+            e.stopPropagation();
+            void toggleHide();
+          }}
+          title={hiddenView ? "Unhide photo" : "Hide photo"}
+          className="h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full bg-[#171922]/80 backdrop-blur-md border border-white/10 text-on-surface hover:text-white hover:border-white/30 font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2"
+        >
+          <Icon name={hiddenView ? "visibility" : "visibility_off"} className="text-base" />
+          <span className="hidden sm:inline">{hiddenView ? "Unhide" : "Hide"}</span>
+        </button>
+        )}
         <button
           data-testid="lightbox-download"
           onClick={(e) => {
             e.stopPropagation();
-            void downloadPhoto(id, driveId);
+            void downloadPhoto(id, driveId, names?.[id]);
           }}
           title="Download photo"
-          className="h-10 px-space-md rounded-full bg-gradient-to-r from-indigo-500 to-violet-600 hover:opacity-90 text-white font-label-md text-label-md shadow-lg shadow-indigo-500/30 active:scale-[0.98] transition-all flex items-center gap-2"
+          className="h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full bg-gradient-to-r from-indigo-500 to-violet-600 hover:opacity-90 text-white font-label-md text-label-md shadow-lg shadow-indigo-500/30 active:scale-[0.98] transition-all flex items-center gap-2"
         >
           <Icon name="download" className="text-base" />
-          Download
+          <span className="hidden sm:inline">Download</span>
         </button>
         <button
           aria-label="Close"
@@ -276,15 +416,16 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
       </div>
 
       {/* Add to album — top-left, menu opens downward. */}
+      {canAddToAlbum && (
       <div className="fixed top-4 left-4 z-10" onClick={(e) => e.stopPropagation()}>
         <button
           data-testid="lightbox-add-album"
           onClick={() => void toggleAlbumMenu()}
           title="Add to album"
-          className="h-10 px-space-md rounded-full bg-[#171922]/80 backdrop-blur-md border border-white/10 hover:border-white/30 text-on-surface hover:text-white font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2"
+          className="h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full bg-[#171922]/80 backdrop-blur-md border border-white/10 hover:border-white/30 text-on-surface hover:text-white font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2"
         >
           <Icon name="bookmark_add" className="text-base" />
-          Add to album
+          <span className="hidden sm:inline">Add to album</span>
         </button>
         {albumMenu && (
           <div className="absolute top-full mt-2 left-0 w-56 max-h-72 overflow-y-auto custom-scroll rounded-xl bg-[#171922] border border-white/10 shadow-2xl py-1 z-10">
@@ -322,6 +463,7 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
           </div>
         )}
       </div>
+      )}
 
       {/* Prev */}
       {hasPrev && (
@@ -332,7 +474,7 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
             e.stopPropagation();
             onIndexChange(index - 1);
           }}
-          className="fixed left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-[#171922]/80 backdrop-blur-md border border-white/10 text-on-surface hover:text-white hover:border-white/30 flex items-center justify-center transition-all"
+          className="fixed left-4 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#171922]/80 backdrop-blur-md border border-white/10 text-on-surface hover:text-white hover:border-white/30 flex items-center justify-center transition-all"
         >
           <Icon name="chevron_left" className="text-2xl" />
         </button>
@@ -346,18 +488,22 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
             e.stopPropagation();
             goNext();
           }}
-          className="fixed right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-[#171922]/80 backdrop-blur-md border border-white/10 text-on-surface hover:text-white hover:border-white/30 flex items-center justify-center transition-all"
+          className="fixed right-4 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#171922]/80 backdrop-blur-md border border-white/10 text-on-surface hover:text-white hover:border-white/30 flex items-center justify-center transition-all"
         >
           <Icon name="chevron_right" className="text-2xl" />
         </button>
       )}
 
-      <div className="relative flex flex-col items-center cursor-default" onClick={(e) => e.stopPropagation()}>
-        <div className="relative h-[86vh] flex items-center justify-center">
+      <div className="relative flex flex-col items-center cursor-default" onClick={(e) => e.stopPropagation()} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+        <div className="relative h-[70vh] sm:h-[86vh] flex items-center justify-center">
           {/* Single image: Drive first (index 0), local copy on error. A spinner
-              covers the gap until it decodes — no separate thumbnail request. */}
+              covers the gap until it decodes — no separate thumbnail request.
+              Wrapped in an inline box that shrinks to the rendered image so the
+              face-tag overlay can be positioned as a percentage of it. */}
+          <div className="relative inline-flex h-full items-center">
           <img
             key={`full-${id}`}
+            ref={imgRef}
             src={(() => {
               const b = fullSrcs[Math.min(fullI, fullSrcs.length - 1)];
               return fullRetry > 0 ? `${b}${b.includes("?") ? "&" : "?"}retry=${fullRetry}` : b;
@@ -381,6 +527,151 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
             }`}
             style={{ boxShadow: "0 24px 60px -12px rgba(0,0,0,0.7), 0 0 40px rgba(99,102,241,0.15)" }}
           />
+          {/* Face-tag overlay: a hover target per detected face, placed as a
+              percentage of the original image dims. Each box + name chip is
+              hidden until the cursor is over that face (default), or pinned
+              visible for all faces when the Tags button is on (`showAllTags`).
+              Named faces are a clickable button (opens the person); unassigned
+              faces get a dashed box only. Mounted once the image has loaded so
+              it lines up. */}
+          {onOpenPerson &&
+            loaded &&
+            faceData &&
+            !!faceData.width &&
+            !!faceData.height &&
+            imgRect && (
+              <div
+                className="absolute pointer-events-none"
+                style={(() => {
+                  // Contained image rect inside the element (letterbox offsets).
+                  const scale = Math.min(
+                    imgRect.w / (faceData.width as number),
+                    imgRect.h / (faceData.height as number),
+                  );
+                  const dispW = (faceData.width as number) * scale;
+                  const dispH = (faceData.height as number) * scale;
+                  return {
+                    left: (imgRect.w - dispW) / 2,
+                    top: (imgRect.h - dispH) / 2,
+                    width: dispW,
+                    height: dispH,
+                  };
+                })()}
+              >
+                {faceData.faces.map((f, i) => {
+                  const W = faceData.width as number;
+                  const H = faceData.height as number;
+                  const [bx1, by1, bx2, by2] = f.bbox;
+                  const rawW = (Math.abs(bx2 - bx1) / W) * 100;
+                  const rawH = (Math.abs(by2 - by1) / H) * 100;
+                  // Pad the box a bit beyond the tight face bbox so it frames
+                  // the head rather than cropping it (15% of the box on each
+                  // side), clamped to the image bounds.
+                  const padX = rawW * 0.15;
+                  const padY = rawH * 0.15;
+                  const left = Math.max(0, (Math.min(bx1, bx2) / W) * 100 - padX);
+                  const top = Math.max(0, (Math.min(by1, by2) / H) * 100 - padY);
+                  const w = Math.min(100 - left, rawW + 2 * padX);
+                  const h = Math.min(100 - top, rawH + 2 * padY);
+                  const pos = { left: `${left}%`, top: `${top}%`, width: `${w}%`, height: `${h}%` };
+                  const named = f.person_id != null;
+                  const label = f.person_name ?? (named ? `Person ${f.person_id}` : null);
+                  if (!named) return null;
+                  // The name tag (caret + pill), shared by both layouts.
+                  const tagNode = (
+                    <>
+                      <span className="h-2 w-2 -mb-1 rotate-45 bg-black/75" />
+                      <span className="pointer-events-auto flex items-center gap-1 max-w-[46vw] rounded-lg bg-black/75 backdrop-blur-sm px-2 py-1 text-white text-label-sm sm:px-3 sm:py-1.5 sm:text-body-lg font-label-md shadow-lg ring-1 ring-white/10">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenPerson(f.person_id as number);
+                          }}
+                          className="truncate cursor-pointer hover:underline"
+                        >
+                          {label}
+                        </button>
+                        {canMoveFaces && (
+                          <button
+                            data-testid="lightbox-face-remove"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void detachFace(f.id);
+                            }}
+                            title="Remove this face from the person"
+                            className="shrink-0 ml-0.5 -mr-1 h-4 w-4 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/15"
+                          >
+                            <Icon name="close" className="text-[13px]" />
+                          </button>
+                        )}
+                      </span>
+                    </>
+                  );
+
+                  // Desktop: no box — hover reveals the name tag directly (the
+                  // Tags button pins all names). Collision is a non-issue with a
+                  // cursor, and it matches the original behavior.
+                  if (isDesktop) {
+                    const vis = showAllTags
+                      ? "opacity-100"
+                      : "opacity-0 group-hover:opacity-100";
+                    return (
+                      <div key={i} className="group absolute" style={pos}>
+                        <button
+                          data-testid="lightbox-face-tag"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenPerson(f.person_id as number);
+                          }}
+                          aria-label={`Open ${label}`}
+                          className="absolute inset-0 pointer-events-auto cursor-pointer"
+                        />
+                        <div
+                          className={`absolute left-1/2 top-full -translate-x-1/2 mt-1 flex flex-col items-center transition-opacity ${vis}`}
+                        >
+                          {tagNode}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  // Mobile: show a box; clicking it selects that face — only its
+                  // tag shows and the other boxes hide (single selection, no
+                  // collision). The hidden boxes stay clickable so a tap on
+                  // another face switches to it; tapping the open one closes it.
+                  const open = openTag === f.id;
+                  const anyOpen = openTag != null;
+                  const boxVis = open
+                    ? "opacity-100"
+                    : anyOpen
+                      ? "opacity-0"
+                      : showAllTags
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100";
+                  const toggle = (e: MouseEvent) => {
+                    e.stopPropagation();
+                    setOpenTag((cur) => (cur === f.id ? null : f.id));
+                  };
+                  return (
+                    <div key={i} className="group absolute" style={pos}>
+                      {/* Face box — click toggles this face's name tag. */}
+                      <button
+                        data-testid="lightbox-face-tag"
+                        onClick={toggle}
+                        aria-label={open ? `Hide ${label}` : `Show ${label}`}
+                        className={`absolute inset-0 pointer-events-auto cursor-pointer rounded-md border-2 border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.35)] transition-opacity ${boxVis}`}
+                      />
+                      {open && (
+                        <div className="absolute left-1/2 top-full -translate-x-1/2 mt-1 flex flex-col items-center">
+                          {tagNode}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           {!loaded && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
               <Icon name="progress_activity" className="text-3xl text-white/80 animate-spin" />
@@ -401,30 +692,12 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
             </button>
           )}
         </div>
-        <div className="mt-4 flex flex-col items-center gap-3">
-          {note && (
-            <div className="text-label-sm font-label-sm text-emerald-400 flex items-center gap-1.5">
-              <Icon name="check_circle" className="text-base" />
-              {note}
-            </div>
-          )}
-          {onOpenPerson && persons.length > 0 && (
-            <div className="flex flex-wrap items-center justify-center gap-2 max-w-[90vw]">
-              {persons.map((pp) => (
-                <button
-                  key={pp.id}
-                  data-testid="lightbox-person"
-                  onClick={() => onOpenPerson(pp.id)}
-                  title={`Open ${pp.name ?? `Person ${pp.id}`}`}
-                  className="flex items-center gap-1.5 pl-2 pr-3 py-1 rounded-full bg-[#171922]/90 border border-white/10 hover:border-indigo-400 text-on-surface hover:text-white text-label-md font-label-md transition-colors"
-                >
-                  <Icon name={pp.name ? "person" : "person_outline"} className="text-[16px] text-primary" />
-                  {pp.name ?? `Person ${pp.id}`}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        {note && (
+          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[110] flex items-center gap-2 rounded-full bg-[#171922]/95 backdrop-blur-md border border-white/10 px-4 py-2 text-white text-label-md font-label-md shadow-2xl">
+            <Icon name="check_circle" className="text-base text-emerald-400" />
+            {note}
+          </div>
+        )}
       </div>
 
       {newAlbumOpen && (

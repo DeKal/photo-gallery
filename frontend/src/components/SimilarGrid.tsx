@@ -5,8 +5,8 @@ import {
   getSimClusterPhotos,
   getSimilar,
   getAlbums,
-  thumbUrl,
   thumbSources,
+  baseName,
   type Album,
   type SimCluster,
   type Photo,
@@ -15,6 +15,7 @@ import {
 import { usePhotoParam } from "../useRouteState";
 import ImgWithFallback from "./ImgWithFallback";
 import Lightbox from "./Lightbox";
+import LoadingPill from "./LoadingPill";
 import Icon from "./Icon";
 
 const photoPlaceholder = (
@@ -93,6 +94,7 @@ export default function SimilarGrid({
   routed = false,
   focus = null,
   album,
+  albumName,
   onOpenPerson,
   onOpenSimilar,
 }: {
@@ -103,6 +105,8 @@ export default function SimilarGrid({
   focus?: { photoId: number; n: number } | null;
   // When set, clusters/similarity are scoped to this album.
   album?: number;
+  // Name of the pinned album, shown in a locked filter slot in album-detail.
+  albumName?: string;
   onOpenPerson?: (id: number) => void;
   onOpenSimilar?: (id: number) => void;
 }) {
@@ -116,8 +120,14 @@ export default function SimilarGrid({
   const [openPhoto, setOpenPhoto] = usePhotoParam();
   // The id list + drive ids of whatever panel is on screen, lifted up so the
   // ?photo id can be mapped to a position in the lightbox.
-  const [panel, setPanel] = useState<{ ids: number[]; driveIds: Record<number, string | null> }>({ ids: [], driveIds: {} });
+  const [panel, setPanel] = useState<{ ids: number[]; driveIds: Record<number, string | null>; names: Record<number, string> }>({ ids: [], driveIds: {}, names: {} });
   const [query, setQuery] = useState("");
+  // Debounce the name filter so typing doesn't re-filter on every keystroke.
+  const [debounced, setDebounced] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(query), 250);
+    return () => clearTimeout(t);
+  }, [query]);
   // Top-level Similar can be narrowed to one album; when embedded in album-detail
   // the `album` prop pins it and this picker is hidden.
   const [albums, setAlbums] = useState<Album[]>([]);
@@ -174,7 +184,7 @@ export default function SimilarGrid({
   // Reset the lifted panel list whenever the on-screen panel changes.
   const viewKey = view.kind === "clusters" ? "clusters" : view.kind === "cluster" ? `c${view.cluster.id}` : `s${view.photoId}`;
   useEffect(() => {
-    setPanel({ ids: [], driveIds: {} });
+    setPanel({ ids: [], driveIds: {}, names: {} });
   }, [viewKey]);
 
   const lbIdx = openPhoto != null ? panel.ids.indexOf(openPhoto) : -1;
@@ -188,6 +198,7 @@ export default function SimilarGrid({
         ids={lbIds}
         index={lbPos}
         driveIds={panel.driveIds}
+        names={panel.names}
         onIndexChange={(i) => setOpenPhoto(lbIds[i] ?? null)}
         onOpenPerson={
           onOpenPerson
@@ -214,7 +225,7 @@ export default function SimilarGrid({
           cluster={view.cluster}
           album={effectiveAlbum}
           onBack={goClusters}
-          onReady={(ids, driveIds) => setPanel({ ids, driveIds })}
+          onReady={(ids, driveIds, names) => setPanel({ ids, driveIds, names })}
           onPick={(id) => setOpenPhoto(id)}
         />
         {lb}
@@ -229,7 +240,7 @@ export default function SimilarGrid({
           photoId={view.photoId}
           album={effectiveAlbum}
           onBack={() => (view.kind === "similar" && view.from ? goCluster(view.from) : goClusters())}
-          onReady={(ids, driveIds) => setPanel({ ids, driveIds })}
+          onReady={(ids, driveIds, names) => setPanel({ ids, driveIds, names })}
           onPick={(id) => setOpenPhoto(id)}
         />
         {lb}
@@ -237,7 +248,7 @@ export default function SimilarGrid({
     );
   }
 
-  const q = query.trim().toLowerCase();
+  const q = debounced.trim().toLowerCase();
   const visible = q
     ? clusters.filter(
         (c) =>
@@ -249,18 +260,15 @@ export default function SimilarGrid({
   return (
     <section className={SECTION}>
       <div className="flex items-center justify-between gap-space-md mb-space-lg flex-wrap">
-        <span className="font-body-md text-body-md text-on-surface-variant font-medium">
-          {q ? `${visible.length} of ${clusters.length}` : clusters.length} similar {clusters.length === 1 ? "set" : "sets"}
-        </span>
-        <div className="flex items-center gap-space-sm">
-          {album == null && (
-            <div className="relative">
+        <div className="flex flex-wrap items-center gap-space-sm w-full md:w-auto">
+          {album == null ? (
+            <div className="relative flex-1 min-w-[9rem] md:flex-none">
               <Icon name="collections_bookmark" className="text-[16px] text-outline absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <select
                 data-testid="sim-album-filter"
                 value={albumFilter ?? ""}
                 onChange={(e) => setAlbumFilter(e.target.value ? Number(e.target.value) : null)}
-                className="h-11 pl-9 pr-8 appearance-none rounded-xl bg-surface-container border border-outline-variant/60 text-on-surface text-body-sm font-body-sm hover:border-outline-variant focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all cursor-pointer"
+                className="w-full h-11 pl-9 pr-8 appearance-none rounded-xl bg-surface-container border border-outline-variant/60 text-on-surface text-body-sm font-body-sm hover:border-outline-variant focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all cursor-pointer"
               >
                 <option value="">All albums</option>
                 {albums.map((a) => (
@@ -269,16 +277,32 @@ export default function SimilarGrid({
               </select>
               <Icon name="expand_more" className="text-[16px] text-outline absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
+          ) : (
+            albumName && (
+              <div className="relative flex-1 min-w-[9rem] md:flex-none">
+                <Icon name="collections_bookmark" className="text-[16px] text-outline absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select
+                  data-testid="sim-album-filter"
+                  disabled
+                  value="pinned"
+                  aria-label={`Album: ${albumName}`}
+                  className="w-full h-11 pl-9 pr-8 appearance-none rounded-xl bg-surface-container border border-outline-variant/60 text-on-surface text-body-sm font-body-sm opacity-90 cursor-not-allowed focus:outline-none"
+                >
+                  <option value="pinned">{albumName}</option>
+                </select>
+                <Icon name="expand_more" className="text-[16px] text-outline absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            )
           )}
-          <div className="flex items-center bg-surface-container border border-outline-variant/60 rounded-xl px-3 h-11 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 transition-all">
+          <div className="flex items-center flex-1 md:flex-none bg-surface-container border border-outline-variant/60 rounded-xl px-3 h-11 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 transition-all">
             <Icon name="search" className="text-outline text-base mr-1.5" />
             <input
               type="text"
               data-testid="sim-search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter sets by person name…"
-              className="w-44 sm:w-56 bg-transparent text-on-surface text-body-sm font-body-sm outline-none border-none p-0 focus:ring-0 placeholder:text-outline"
+              placeholder="Filter by name…"
+              className="w-full md:w-56 bg-transparent text-on-surface text-body-sm font-body-sm outline-none border-none p-0 focus:ring-0 placeholder:text-outline"
             />
             {query && (
               <button className="ml-1 text-outline hover:text-on-surface" title="Clear filter" onClick={() => setQuery("")}>
@@ -295,12 +319,12 @@ export default function SimilarGrid({
           {error}
         </div>
       )}
-      {loading && <div className="text-outline py-12 text-center">Loading clusters…</div>}
+      {loading && <LoadingPill />}
       {!loading && clusters.length === 0 && (
         <div className="text-outline py-12 text-center">No similarity clusters yet. Scan a folder to get started.</div>
       )}
       {!loading && clusters.length > 0 && visible.length === 0 && (
-        <div className="text-outline py-12 text-center">No sets contain a person matching “{query}”.</div>
+        <div className="text-outline py-12 text-center">No sets contain a person matching “{debounced}”.</div>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-gutter-lg">
@@ -320,7 +344,7 @@ export default function SimilarGrid({
                 {c.cover_photo_id != null ? (
                   <ImgWithFallback
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    sources={[thumbUrl(c.cover_photo_id)]}
+                    sources={thumbSources(c.cover_photo_id, c.cover_drive_file_id)}
                     alt={label}
                     placeholder={photoPlaceholder}
                   />
@@ -375,7 +399,7 @@ function ClusterPhotos({
   cluster: SimCluster;
   album?: number;
   onBack: () => void;
-  onReady: (ids: number[], driveIds: Record<number, string | null>) => void;
+  onReady: (ids: number[], driveIds: Record<number, string | null>, names: Record<number, string>) => void;
   onPick: (id: number) => void;
 }) {
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -390,6 +414,7 @@ function ClusterPhotos({
         onReady(
           p.map((x) => x.id),
           Object.fromEntries(p.map((x) => [x.id, x.drive_file_id ?? null])),
+          Object.fromEntries(p.map((x) => [x.id, baseName(x.path)])),
         );
         setError(null);
       })
@@ -407,7 +432,7 @@ function ClusterPhotos({
           {error}
         </div>
       )}
-      {loading && <div className="text-outline py-12 text-center">Loading photos…</div>}
+      {loading && <LoadingPill />}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
         {photos.map((photo) => (
           <PhotoTile
@@ -433,7 +458,7 @@ function SimilarPanel({
   photoId: number;
   album?: number;
   onBack: () => void;
-  onReady: (ids: number[], driveIds: Record<number, string | null>) => void;
+  onReady: (ids: number[], driveIds: Record<number, string | null>, names: Record<number, string>) => void;
   onPick: (id: number) => void;
 }) {
   const [results, setResults] = useState<SimilarPhoto[]>([]);
@@ -449,6 +474,7 @@ function SimilarPanel({
         onReady(
           sorted.map((x) => x.photo_id),
           Object.fromEntries(sorted.map((x) => [x.photo_id, x.drive_file_id ?? null])),
+          Object.fromEntries(sorted.map((x) => [x.photo_id, baseName(x.path)])),
         );
         setError(null);
       })
@@ -467,7 +493,7 @@ function SimilarPanel({
             {error}
           </div>
         )}
-        {loading && <div className="text-outline py-12 text-center">Finding similar photos…</div>}
+        {loading && <LoadingPill />}
         {!loading && results.length === 0 && <div className="text-outline py-12 text-center">No similar photos found.</div>}
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
           {results.map((r) => (

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   getAlbums,
+  getAlbum,
   createAlbum,
   deleteAlbum,
   renameAlbum,
@@ -11,7 +12,9 @@ import {
 import AlbumView from "./AlbumView";
 import AlbumDialog from "./AlbumDialog";
 import ImgWithFallback from "./ImgWithFallback";
+import LoadingPill from "./LoadingPill";
 import Icon from "./Icon";
+import { useCan } from "../auth";
 
 const coverPlaceholder = (
   <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-surface-container to-surface text-outline-variant" aria-hidden="true">
@@ -33,11 +36,34 @@ export default function AlbumsGrid({
   const [albums, setAlbums] = useState<Album[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const canCreate = useCan("albumCreate");
+  const canRename = useCan("albumRename");
+  const canDelete = useCan("albumDelete");
   // Selected album comes from /albums/:albumId so the detail view is linkable.
   const navigate = useNavigate();
   const params = useParams();
   const openAlbumId = params.albumId ? Number(params.albumId) : null;
   const selected = openAlbumId != null ? albums.find((a) => a.id === openAlbumId) ?? null : null;
+  // Fetch just the open album's metadata so the detail header shows instantly,
+  // without waiting on the full album list. Falls back to the list entry once
+  // that loads (whichever lands first wins; they carry the same data).
+  const [detailAlbum, setDetailAlbum] = useState<Album | null>(null);
+  useEffect(() => {
+    if (openAlbumId == null) {
+      setDetailAlbum(null);
+      return;
+    }
+    let alive = true;
+    getAlbum(openAlbumId)
+      .then((a) => {
+        if (alive) setDetailAlbum(a);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [openAlbumId]);
+  const metadata = selected ?? detailAlbum;
   // Modal for naming an album; replaces window.prompt for create + rename.
   const [dialog, setDialog] = useState<{ mode: "create" } | { mode: "rename"; album: Album } | null>(null);
 
@@ -79,15 +105,18 @@ export default function AlbumsGrid({
     }
   };
 
-  if (selected) {
+  if (openAlbumId != null) {
+    // Render the detail view straight away from the URL id — don't wait for the
+    // album list to load (which would flash the albums grid first). Name/cover
+    // fill in once the list resolves; the child grids key off the id so they
+    // load immediately and don't remount when the name arrives.
+    const detail = metadata
+      ? { id: metadata.id, name: metadata.name, coverPhotoId: metadata.cover_photo_id }
+      : { id: openAlbumId, name: "", coverPhotoId: null };
     return (
       <AlbumView
-        key={`album-${selected.id}`}
-        album={{ id: selected.id, name: selected.name, coverPhotoId: selected.cover_photo_id }}
-        onBack={() => {
-          navigate("/albums");
-          load();
-        }}
+        key={`album-${detail.id}`}
+        album={detail}
         onAlbumChanged={load}
         onOpenPerson={onOpenPerson}
         onOpenSimilar={onOpenSimilar}
@@ -106,7 +135,7 @@ export default function AlbumsGrid({
         </div>
         <button
           onClick={() => setDialog({ mode: "create" })}
-          className="h-11 px-space-md rounded-xl bg-surface-container border border-outline-variant/60 text-on-surface text-label-md font-label-md flex items-center gap-space-xs hover:bg-surface-container-high transition-colors"
+          className={`h-11 px-space-md rounded-xl bg-surface-container border border-outline-variant/60 text-on-surface text-label-md font-label-md flex items-center gap-space-xs hover:bg-surface-container-high transition-colors ${canCreate ? "" : "hidden"}`}
         >
           <Icon name="add" className="text-[16px] text-primary" />
           <span>New album</span>
@@ -137,7 +166,7 @@ export default function AlbumsGrid({
                 {a.cover_photo_id != null ? (
                   <ImgWithFallback
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    sources={thumbSources(a.cover_photo_id, a.cover_drive_file_id)}
+                    sources={thumbSources(a.cover_photo_id, a.cover_drive_file_id, 800)}
                     alt={a.name}
                     placeholder={coverPlaceholder}
                   />
@@ -147,7 +176,9 @@ export default function AlbumsGrid({
                 <div className="absolute inset-0 bg-gradient-to-t from-surface-container-lowest via-surface-container-lowest/20 to-transparent opacity-95" />
 
                 {/* Rename / delete actions */}
+                {(canRename || canDelete) && (
                 <div className="absolute top-3 right-3 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  {canRename && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -158,6 +189,8 @@ export default function AlbumsGrid({
                   >
                     <Icon name="edit" className="text-[15px]" />
                   </button>
+                  )}
+                  {canDelete && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -168,7 +201,9 @@ export default function AlbumsGrid({
                   >
                     <Icon name="delete" className="text-[15px]" />
                   </button>
+                  )}
                 </div>
+                )}
 
                 {/* Bottom overlay: name + count */}
                 <div className="absolute bottom-3 left-3 right-3 min-w-0">
@@ -184,7 +219,7 @@ export default function AlbumsGrid({
           ))}
         </div>
 
-        {loading && albums.length === 0 && <div className="text-outline py-12 text-center">Loading albums…</div>}
+        {loading && albums.length === 0 && <LoadingPill />}
       </div>
 
       {dialog && (

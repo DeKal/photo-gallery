@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { startScan, getScan, cluster, pickFolder, getAlbums, type Scan, type Album } from "../api";
+import { startScan, continueScan, getScan, getActiveScan, cluster, pickFolder, getAlbums, type Scan, type Album } from "../api";
 import Icon from "./Icon";
 
 interface Props {
@@ -17,10 +17,20 @@ type Phase = "idle" | "scanning" | "clustering" | "done" | "error";
 // itself keeps running on the backend). Single scan at a time.
 const STORAGE_KEY = "photocluster.activeScanId";
 
+// A running scan whose progress hasn't advanced for this long is treated as
+// dead (the native worker crashed or was killed) — the UI stops waiting and
+// re-enables Scan so the user can restart. Generous enough to cover slow
+// per-image work and the initial folder listing/Drive download.
+const STALL_MS = 90_000;
+
 export default function ScanBar({ onClustered, path, onPathChange }: Props) {
   const [scan, setScan] = useState<Scan | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
+  // The id of a failed/stalled scan that can be continued (resumed in place).
+  // Set whenever we land in the error phase from a known scan; drives the
+  // "Continue scan" affordance and gives onContinue its target.
+  const [resumableId, setResumableId] = useState<number | null>(null);
   // Optional album to ingest the scanned folder into (created on demand).
   // `albumSel` is the dropdown value: "" = none, an existing album name, or the
   // "__new__" sentinel which reveals a text box for a brand-new name.
@@ -28,7 +38,21 @@ export default function ScanBar({ onClustered, path, onPathChange }: Props) {
   const [albumSel, setAlbumSel] = useState("");
   const [newAlbum, setNewAlbum] = useState("");
   const albumName = albumSel === "__new__" ? newAlbum : albumSel;
+  // Optional public Drive folder: maps local scan files to Drive ids by
+  // basename so matched photos serve from Drive (no download). Ignored unless a
+  // local folder is scanned.
+  const [driveUrl, setDriveUrl] = useState("");
   const pollRef = useRef<number | null>(null);
+  // Stall detection: the last `done` we saw and when it last changed. If `done`
+  // stops advancing for STALL_MS while the scan still reports "running", the
+  // worker is presumed dead.
+  const lastDoneRef = useRef<number>(-1);
+  const lastProgressAtRef = useRef<number>(Date.now());
+
+  function resetProgress() {
+    lastDoneRef.current = -1;
+    lastProgressAtRef.current = Date.now();
+  }
 
   // Load existing albums for the picker (refreshed after a scan completes).
   useEffect(() => {
@@ -43,40 +67,63 @@ export default function ScanBar({ onClustered, path, onPathChange }: Props) {
     };
   }, []);
 
-  // On mount, re-attach to a scan that was running when the page was left.
+  // On mount, re-attach to an in-flight scan: prefer the id this browser saved,
+  // otherwise ask the backend for any active scan (started elsewhere, e.g.
+  // another tab or the API) so it still shows here.
   useEffect(() => {
+    function attach(s: Scan) {
+      setScan(s);
+      if (s.status === "completed") {
+        // Finished while away — run the clustering the prior session missed.
+        void runClustering().finally(() => localStorage.removeItem(STORAGE_KEY));
+      } else if (s.status === "failed") {
+        // Keep `s` in state so its id stays available for Continue; drop the
+        // localStorage pointer (nothing is in flight) but remember it's
+        // resumable.
+        setPhase("error");
+        setError("Previous scan failed.");
+        setResumableId(s.id);
+        localStorage.removeItem(STORAGE_KEY);
+      } else {
+        localStorage.setItem(STORAGE_KEY, String(s.id));
+        setPhase("scanning");
+        resetProgress();
+        poll(s.id);
+      }
+    }
+
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (!saved) return;
-    const id = Number(saved);
-    if (!Number.isFinite(id)) {
-      localStorage.removeItem(STORAGE_KEY);
+    const id = saved !== null ? Number(saved) : NaN;
+    if (saved !== null && Number.isFinite(id)) {
+      getScan(id)
+        .then(attach)
+        .catch(() => localStorage.removeItem(STORAGE_KEY));
       return;
     }
-    getScan(id)
+    if (saved !== null) localStorage.removeItem(STORAGE_KEY);
+    // No local id — pick up any active scan the backend knows about.
+    getActiveScan()
       .then((s) => {
-        setScan(s);
-        if (s.status === "completed") {
-          // Finished while away — run the clustering the prior session missed.
-          void runClustering().finally(() => localStorage.removeItem(STORAGE_KEY));
-        } else if (s.status === "failed") {
-          setPhase("error");
-          setError("Previous scan failed.");
-          localStorage.removeItem(STORAGE_KEY);
-        } else {
-          setPhase("scanning");
-          poll(id);
-        }
+        if (s) attach(s);
       })
-      .catch(() => localStorage.removeItem(STORAGE_KEY));
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const busy = phase === "scanning" || phase === "clustering";
 
+  // The Drive-folder mapping only applies to a local filesystem scan: it maps
+  // local files to Drive ids by basename. So the optional input is shown only
+  // when a local path is entered — not when the field is empty or already a
+  // Drive folder URL (which downloads + carries ids on its own).
+  const isLocalPath = path.trim() !== "" && !/drive\.google\.com/i.test(path);
+
   async function runClustering() {
     setPhase("clustering");
     try {
-      await cluster();
+      // Incremental faces (fold in the scan's new faces) + rebuild Similar sets
+      // so the new photos show up under /similar too.
+      await cluster({ images: true });
       setPhase("done");
       onClustered();
     } catch (e) {
@@ -96,8 +143,25 @@ export default function ScanBar({ onClustered, path, onPathChange }: Props) {
           localStorage.removeItem(STORAGE_KEY);
           setPhase("error");
           setError("Scan failed.");
+          setResumableId(id);
         } else {
-          pollRef.current = window.setTimeout(() => poll(id), 1000);
+          // Still running — watch for a stall (dead worker). Advancing `done`
+          // resets the timer; no movement for STALL_MS means it's dead.
+          if (s.done !== lastDoneRef.current) {
+            lastDoneRef.current = s.done;
+            lastProgressAtRef.current = Date.now();
+          } else if (Date.now() - lastProgressAtRef.current > STALL_MS) {
+            localStorage.removeItem(STORAGE_KEY);
+            setPhase("error");
+            setError(
+              "Scan stopped responding — the worker may have crashed. You can start it again.",
+            );
+            // A stalled worker left the same id mid-scan; continuing that id
+            // resumes it (already-indexed photos are skipped).
+            setResumableId(id);
+            return;
+          }
+          pollRef.current = window.setTimeout(() => poll(id), 3000);
         }
       })
       .catch((e) => {
@@ -109,12 +173,33 @@ export default function ScanBar({ onClustered, path, onPathChange }: Props) {
   async function onScan() {
     if (!path.trim()) return;
     setError(null);
+    setResumableId(null);
     setScan(null);
     setPhase("scanning");
     try {
-      const { scan_id } = await startScan(path.trim(), albumName.trim() || undefined);
+      const { scan_id } = await startScan(path.trim(), albumName.trim() || undefined, driveUrl.trim() || undefined);
       localStorage.setItem(STORAGE_KEY, String(scan_id));
+      resetProgress();
       poll(scan_id);
+    } catch (e) {
+      setPhase("error");
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // Resume a failed/stalled scan in place (same id). The backend re-runs the
+  // idempotent pipeline on that scan row; we just re-attach the poller.
+  async function onContinue() {
+    if (resumableId === null) return;
+    const id = resumableId;
+    setError(null);
+    setPhase("scanning");
+    try {
+      await continueScan(id);
+      setResumableId(null);
+      resetProgress();
+      localStorage.setItem(STORAGE_KEY, String(id));
+      poll(id);
     } catch (e) {
       setPhase("error");
       setError(e instanceof Error ? e.message : String(e));
@@ -215,6 +300,29 @@ export default function ScanBar({ onClustered, path, onPathChange }: Props) {
         </div>
       </div>
 
+      {/* Optional: map a local scan folder to a public Drive folder by filename
+          so matched photos are served straight from Drive (no download). Only
+          relevant for a local path, so hidden until one is entered. */}
+      {isLocalPath && (
+      <div className="flex items-center bg-[#171922] border border-[#232736] rounded-xl px-3 py-2 mb-space-lg shadow-inner focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all">
+        <Icon name="link" className="text-outline mr-2 text-[18px]" />
+        <input
+          type="text"
+          data-testid="scan-drive-url-input"
+          className="w-full bg-transparent text-on-surface text-body-sm font-body-sm outline-none border-none p-0 focus:ring-0 placeholder:text-outline"
+          placeholder="Optional: Google Drive folder link to serve local photos from Drive"
+          value={driveUrl}
+          onChange={(e) => setDriveUrl(e.target.value)}
+          disabled={busy}
+        />
+        {driveUrl && !busy && (
+          <button className="ml-2 text-outline hover:text-on-surface" title="Clear Drive link" onClick={() => setDriveUrl("")}>
+            <Icon name="close" className="text-base" />
+          </button>
+        )}
+      </div>
+      )}
+
       {/* Progress & indexing row */}
       {(scan || phase === "clustering") && (
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-md pb-space-xs">
@@ -251,9 +359,21 @@ export default function ScanBar({ onClustered, path, onPathChange }: Props) {
       )}
 
       {error && (
-        <div className="pt-space-xs text-body-sm text-error flex items-center gap-1.5">
-          <Icon name="error" className="text-base" />
-          {error}
+        <div className="pt-space-xs flex items-center gap-space-md flex-wrap">
+          <div className="text-body-sm text-error flex items-center gap-1.5">
+            <Icon name="error" className="text-base" />
+            {error}
+          </div>
+          {resumableId !== null && !busy && (
+            <button
+              data-testid="continue-scan-btn"
+              onClick={() => void onContinue()}
+              className="px-space-lg py-1.5 rounded-xl bg-gradient-to-r from-indigo-500 via-indigo-600 to-violet-600 hover:opacity-90 text-white font-label-md text-label-sm shadow-lg shadow-indigo-500/25 active:scale-[0.98] transition-all flex items-center gap-1.5"
+            >
+              <Icon name="resume" className="text-base" />
+              Continue scan
+            </button>
+          )}
         </div>
       )}
     </div>

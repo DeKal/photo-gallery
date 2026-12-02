@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Helmet } from "react-helmet-async";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Analytics } from "@vercel/analytics/react";
 import AppShell, { type NavKey, type Counts } from "./components/AppShell";
@@ -9,10 +10,13 @@ import AllPhotosGrid from "./components/AllPhotosGrid";
 import AlbumsGrid from "./components/AlbumsGrid";
 import Icon from "./components/Icon";
 import { getPersons, getSimClusters, getPhotos, getAlbums, pickFolder } from "./api";
+import { useCan } from "./auth";
+import { useIsDesktop } from "./useIsDesktop";
 
 // Prod deploys (e.g. Vercel) have no ML worker, so scanning and folder import
 // are unavailable. VITE_NO_WORKER=1 hides that UI; browsing + curation (which
-// hit the DB-only API and still write) stay available.
+// hit the DB-only API and still write) stay available. Beyond that, the
+// scan/import surface is also admin-only (worker functions are gated).
 const NO_WORKER = import.meta.env.VITE_NO_WORKER === "1";
 
 // Map the current hash path to a top-nav key for AppShell highlighting.
@@ -28,6 +32,17 @@ export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
   const nav = navForPath(location.pathname);
+  const canScan = useCan("scan");
+  const canShowHidden = useCan("personShowHidden");
+  const isDesktop = useIsDesktop();
+
+  // Worker-backed actions (scan, folder import) require both a deployed worker
+  // and the matching permission.
+  const showWorker = !NO_WORKER && canScan;
+  // ScanBar is desktop-only (the scan UI is hidden on mobile). Gate on the
+  // viewport so it isn't *mounted* on phones — a CSS-hidden mount would still
+  // fire its scan-status API calls.
+  const showScanBar = showWorker && isDesktop;
 
   const [refreshKey, setRefreshKey] = useState(0);
   const [scanPath, setScanPath] = useState("");
@@ -40,14 +55,14 @@ export default function App() {
   const onNav = (key: NavKey) => navigate(key === "all" ? "/all" : `/${key}`);
 
   useEffect(() => {
-    getPersons(false)
-      .then((p) => setCounts((c) => ({ ...c, people: p.length })))
+    getPersons({ limit: 1 })
+      .then((p) => setCounts((c) => ({ ...c, people: p.total })))
       .catch(() => {});
-    getPersons(true)
-      .then((all) =>
-        setCounts((c) => ({ ...c, hidden: all.filter((p) => p.hidden).length }))
-      )
-      .catch(() => {});
+    if (canShowHidden) {
+      getPersons({ hiddenOnly: true, limit: 1 })
+        .then((p) => setCounts((c) => ({ ...c, hidden: p.total })))
+        .catch(() => {});
+    }
     getSimClusters()
       .then((s) => setCounts((c) => ({ ...c, similar: s.length })))
       .catch(() => {});
@@ -57,7 +72,7 @@ export default function App() {
     getAlbums()
       .then((a) => setCounts((c) => ({ ...c, albums: a.length })))
       .catch(() => {});
-  }, [refreshKey]);
+  }, [refreshKey, canShowHidden]);
 
   const importFolder = async () => {
     try {
@@ -79,17 +94,29 @@ export default function App() {
   return (
     <>
       <Analytics />
-      <AppShell nav={nav} onNav={onNav} onImportFolder={NO_WORKER ? undefined : importFolder} counts={counts}>
+      <AppShell nav={nav} onNav={onNav} onImportFolder={showWorker ? importFolder : undefined} counts={counts}>
+      {/* Default header/SEO. A per-person/-album <Helmet> overrides this while
+          mounted; navigating back to a top view unmounts it, so this reasserts
+          the default title. Keep in sync with index.html. */}
+      <Helmet>
+        <title>PhotoCluster</title>
+        <meta property="og:title" content="PhotoCluster" />
+        <meta name="twitter:title" content="PhotoCluster" />
+      </Helmet>
       {showScanHeader && (
         <section className="p-space-lg lg:px-margin-lg lg:pt-space-xl border-b border-outline-variant/60 bg-[#111318]/70 backdrop-blur-md">
-          {!NO_WORKER && <ScanBar onClustered={reload} path={scanPath} onPathChange={setScanPath} />}
+          {showScanBar && (
+            <div className="hidden md:block">
+              <ScanBar onClustered={reload} path={scanPath} onPathChange={setScanPath} />
+            </div>
+          )}
 
           {/* Segmented mode switch: People vs Similar */}
-          <div className={`flex items-center justify-between ${NO_WORKER ? "" : "mt-space-lg border-t border-outline-variant/40 pt-space-md"}`}>
+          <div className={`flex items-center justify-between ${showWorker ? "md:mt-space-lg md:border-t md:border-outline-variant/40 md:pt-space-md" : ""}`}>
             <div className="flex items-center gap-space-md">
               {peopleActive && (
                 <>
-                  <h1 className="text-headline-md font-headline-md font-semibold text-on-surface tracking-tight">People</h1>
+                  <h1 className="text-headline-sm md:text-headline-md font-headline-md font-semibold text-on-surface tracking-tight">People</h1>
                   {counts.people != null && (
                     <span className="px-space-sm py-0.5 rounded-full bg-surface-container-high border border-outline-variant/40 text-on-surface-variant text-label-sm font-label-sm">
                       {counts.people} people
@@ -99,7 +126,7 @@ export default function App() {
               )}
               {nav === "similar" && (
                 <>
-                  <h1 className="text-headline-md font-headline-md font-semibold text-on-surface tracking-tight">Similar</h1>
+                  <h1 className="text-headline-sm md:text-headline-md font-headline-md font-semibold text-on-surface tracking-tight">Similar</h1>
                   {counts.similar != null && (
                     <span className="px-space-sm py-0.5 rounded-full bg-surface-container-high border border-outline-variant/40 text-on-surface-variant text-label-sm font-label-sm">
                       {counts.similar} sets
@@ -116,8 +143,8 @@ export default function App() {
         </section>
       )}
 
-      {nav === "all" && !NO_WORKER && (
-        <section className="p-space-lg lg:px-margin-lg lg:pt-space-xl border-b border-outline-variant/60 bg-[#111318]/70 backdrop-blur-md">
+      {nav === "all" && showScanBar && (
+        <section className="hidden md:block p-space-lg lg:px-margin-lg lg:pt-space-xl border-b border-outline-variant/60 bg-[#111318]/70 backdrop-blur-md">
           <ScanBar onClustered={reload} path={scanPath} onPathChange={setScanPath} />
         </section>
       )}
@@ -129,16 +156,18 @@ export default function App() {
           element={<AllPhotosGrid key={`all-${refreshKey}`} onOpenPerson={openPerson} onOpenSimilar={openSimilar} />}
         />
         <Route
-          path="/people"
-          element={<PeopleGrid key={`people-${refreshKey}`} routed onOpenPerson={openPerson} onOpenSimilar={openSimilar} />}
-        />
-        <Route
-          path="/people/:personId"
+          path="/people/*"
           element={<PeopleGrid key={`people-${refreshKey}`} routed onOpenPerson={openPerson} onOpenSimilar={openSimilar} />}
         />
         <Route
           path="/hidden"
-          element={<PeopleGrid key={`hidden-${refreshKey}`} routed hiddenOnly initialShowHidden onOpenPerson={openPerson} onOpenSimilar={openSimilar} />}
+          element={
+            canShowHidden ? (
+              <PeopleGrid key={`hidden-${refreshKey}`} routed hiddenOnly initialShowHidden onOpenPerson={openPerson} onOpenSimilar={openSimilar} />
+            ) : (
+              <Navigate to="/people" replace />
+            )
+          }
         />
         <Route
           path="/similar"
