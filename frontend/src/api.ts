@@ -280,8 +280,18 @@ export function pickFolder(): Promise<{ path: string | null }> {
   return request("/pick-folder");
 }
 
-export function cluster(full = false): Promise<ClusterResult> {
-  return request(`/cluster${full ? "?full=true" : ""}`, { method: "POST" });
+// Cluster faces into persons (incremental by default — only new/unassigned
+// faces, curated people untouched) and optionally rebuild the visual-similarity
+// clusters. `images` rebuilds the Similar sets (needed after a scan so new
+// photos appear there); `full` forces a global face re-partition.
+export function cluster(
+  opts: { full?: boolean; images?: boolean } = {},
+): Promise<ClusterResult> {
+  const qs = new URLSearchParams();
+  if (opts.full) qs.set("full", "true");
+  if (opts.images) qs.set("images", "true");
+  const s = qs.toString();
+  return request(`/cluster${s ? `?${s}` : ""}`, { method: "POST" });
 }
 
 // ---- Persons -------------------------------------------------------------

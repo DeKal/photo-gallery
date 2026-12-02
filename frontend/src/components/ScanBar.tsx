@@ -121,7 +121,9 @@ export default function ScanBar({ onClustered, path, onPathChange }: Props) {
   async function runClustering() {
     setPhase("clustering");
     try {
-      await cluster();
+      // Incremental faces (fold in the scan's new faces) + rebuild Similar sets
+      // so the new photos show up under /similar too.
+      await cluster({ images: true });
       setPhase("done");
       onClustered();
     } catch (e) {
