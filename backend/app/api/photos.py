@@ -21,6 +21,7 @@ from app.schemas import (
     PhotoHiddenOut,
     PhotoListItem,
     PhotoListOut,
+    PhotoOut,
     PhotoPerson,
 )
 
@@ -158,6 +159,22 @@ def list_photos(
             )
         )
     return PhotoListOut(total=total, items=items)
+
+
+@router.get("/photos/{photo_id}", response_model=PhotoOut)
+def get_photo(
+    photo_id: int, session: Session = Depends(get_session)
+) -> Photo:
+    """A single photo's basics (path, drive id) for a deep link.
+
+    Lets a link straight to one photo (e.g. ``/all?photo=865``) render even when
+    that photo isn't in the loaded page: the viewer needs its ``drive_file_id``
+    to serve the image from Drive. 404 if the photo does not exist.
+    """
+    photo = session.get(Photo, photo_id)
+    if photo is None:
+        raise HTTPException(status_code=404, detail="photo not found")
+    return photo
 
 
 @router.get("/photos/{photo_id}/persons", response_model=list[PhotoPerson])

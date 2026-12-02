@@ -445,6 +445,12 @@ export function getPhotoPersons(photoId: number): Promise<PhotoPerson[]> {
   return request(`/photos/${photoId}/persons`);
 }
 
+// A single photo's basics (path, drive_file_id) — used to render a deep link to
+// a photo that isn't in the currently loaded page/list.
+export function getPhoto(photoId: number): Promise<Photo> {
+  return request(`/photos/${photoId}`);
+}
+
 // One detected face box in a photo. `bbox` is [x1,y1,x2,y2] in the photo's
 // original pixel coords (measured against PhotoFaces.width/height), so the
 // viewer can place it as a percentage over the displayed image. `person_id`

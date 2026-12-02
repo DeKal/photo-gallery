@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getPhotos, getAlbums, removePhotosFromAlbum, setAlbumCover, hidePhoto, unhidePhoto, thumbSources, baseName, type Album, type PhotoListItem, type PhotoOrder } from "../api";
+import { getPhotos, getPhoto, getAlbums, removePhotosFromAlbum, setAlbumCover, hidePhoto, unhidePhoto, thumbSources, baseName, type Album, type Photo, type PhotoListItem, type PhotoOrder } from "../api";
 import { usePhotoParam } from "../useRouteState";
 import ImgWithFallback from "./ImgWithFallback";
 import Lightbox from "./Lightbox";
@@ -194,6 +194,29 @@ export default function AllPhotosGrid({
     for (const p of items) m[p.id] = baseName(p.path);
     return m;
   }, [items]);
+
+  // Deep link to a photo that isn't in the loaded page (e.g. /all?photo=865 for
+  // an older photo): fetch its basics so the lightbox has a drive_file_id and
+  // can serve the Drive image instead of the (prod-404) local fallback.
+  const [standalone, setStandalone] = useState<Photo | null>(null);
+  useEffect(() => {
+    if (openPhoto == null || ids.includes(openPhoto)) {
+      setStandalone(null);
+      return;
+    }
+    if (standalone?.id === openPhoto) return;
+    let live = true;
+    getPhoto(openPhoto)
+      .then((p) => {
+        if (live) setStandalone(p);
+      })
+      .catch(() => {
+        if (live) setStandalone(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [openPhoto, ids, standalone?.id]);
 
   return (
     <section className="flex flex-col flex-1">
@@ -450,14 +473,19 @@ export default function AllPhotosGrid({
         const inList = pos >= 0;
         const lbIds = inList ? ids : [openPhoto];
         const lbIndex = inList ? pos : 0;
+        // For a standalone deep link, supply the fetched photo's Drive id + name
+        // so the image resolves from Drive (the loaded-items maps don't have it).
+        const sa = !inList && standalone?.id === openPhoto ? standalone : null;
+        const lbDriveIds = sa ? { [openPhoto]: sa.drive_file_id ?? null } : driveIds;
+        const lbNames = sa ? { [openPhoto]: baseName(sa.path) } : names;
         return (
           <Lightbox
             ids={lbIds}
             index={lbIndex}
             onIndexChange={(i) => setOpenPhoto(lbIds[i] ?? null)}
             onClose={() => setOpenPhoto(null)}
-            driveIds={driveIds}
-            names={names}
+            driveIds={lbDriveIds}
+            names={lbNames}
             canLoadMore={inList && hasMore && !loading}
             onLoadMore={() => loadPage(items.length, order, debounced, false)}
             canHide={canHide}
