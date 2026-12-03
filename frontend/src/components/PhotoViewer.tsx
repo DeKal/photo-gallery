@@ -82,21 +82,17 @@ export default function PhotoViewer({
 
   // Shared across both cases — the lightbox id list the handlers close over is
   // passed in, so stepping to a neighbor writes the right id back to the host.
+  //
+  // Opening a person/similar navigates to a new route, which drops `?photo` from
+  // the new URL and unmounts this viewer on its own. We deliberately do NOT clear
+  // the param first: that clear is a `replace`, so it would rewrite the current
+  // history entry (e.g. `/all?photo=6140` → `/all`) before the push — and browser
+  // Back would then land on `/all` without the photo instead of reopening it.
   const makeHandlers = (lbIds: number[]) => ({
     onIndexChange: (i: number) => onOpenChange(lbIds[i] ?? null),
     onClose: () => onOpenChange(null),
-    onOpenPerson: onOpenPerson
-      ? (pid: number) => {
-          onOpenChange(null);
-          onOpenPerson(pid);
-        }
-      : undefined,
-    onOpenSimilar: onOpenSimilar
-      ? (pid: number) => {
-          onOpenChange(null);
-          onOpenSimilar(pid);
-        }
-      : undefined,
+    onOpenPerson,
+    onOpenSimilar,
   });
 
   // CASE 1: the open photo is in the host's loaded list — the host list drives
