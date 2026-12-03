@@ -54,15 +54,14 @@ export default function App() {
   const openSimilar = (photoId: number) => navigate(`/similar/photo/${photoId}`);
   const onNav = (key: NavKey) => navigate(key === "all" ? "/all" : `/${key}`);
 
+  // Public counts — fire once per refresh. Deliberately NOT gated on
+  // `canShowHidden`: that flips false→true when `/me` auth resolves, and
+  // including it here would re-run the whole block, refetching every count a
+  // second time. The hidden count (which does depend on it) lives on its own.
   useEffect(() => {
     getPersons({ limit: 1 })
       .then((p) => setCounts((c) => ({ ...c, people: p.total })))
       .catch(() => {});
-    if (canShowHidden) {
-      getPersons({ hiddenOnly: true, limit: 1 })
-        .then((p) => setCounts((c) => ({ ...c, hidden: p.total })))
-        .catch(() => {});
-    }
     getSimClusters()
       .then((s) => setCounts((c) => ({ ...c, similar: s.length })))
       .catch(() => {});
@@ -71,6 +70,15 @@ export default function App() {
       .catch(() => {});
     getAlbums()
       .then((a) => setCounts((c) => ({ ...c, albums: a.length })))
+      .catch(() => {});
+  }, [refreshKey]);
+
+  // Hidden count — admin-only, so it waits on the auth result and refetches if
+  // the permission arrives (or changes) without dragging the public counts along.
+  useEffect(() => {
+    if (!canShowHidden) return;
+    getPersons({ hiddenOnly: true, limit: 1 })
+      .then((p) => setCounts((c) => ({ ...c, hidden: p.total })))
       .catch(() => {});
   }, [refreshKey, canShowHidden]);
 
