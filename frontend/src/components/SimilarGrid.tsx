@@ -15,6 +15,7 @@ import {
 } from "../api";
 import { usePhotoParam } from "../useRouteState";
 import { useIncremental } from "../useIncremental";
+import { useCan } from "../auth";
 import ImgWithFallback from "./ImgWithFallback";
 import PhotoViewer from "./PhotoViewer";
 import LoadingPill from "./LoadingPill";
@@ -114,6 +115,7 @@ export default function SimilarGrid({
 }) {
   const navigate = useNavigate();
   const params = useParams();
+  const canHide = useCan("photoHide");
   const [clusters, setClusters] = useState<SimCluster[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -199,6 +201,7 @@ export default function SimilarGrid({
       names={panel.names}
       favoriteById={panel.favorites}
       loadWindow={(id) => getPhoto(id).then((p) => ({ current: p, prev: null, next: null }))}
+      canHide={canHide}
       onOpenPerson={onOpenPerson}
       onOpenSimilar={(pid) => {
         setOpenPhoto(null);

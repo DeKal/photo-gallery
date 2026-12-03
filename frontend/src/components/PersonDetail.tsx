@@ -67,6 +67,7 @@ const photoPlaceholder = (
 export default function PersonDetail({ personId, album, onBack, onChanged, onOpenPerson, onOpenSimilar }: Props) {
   const canRename = useCan("personRename");
   const canSetCover = useCan("personCover");
+  const canHide = useCan("photoHide");
   const [person, setPerson] = useState<Person | null>(null);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [faces, setFaces] = useState<Face[]>([]);
@@ -449,6 +450,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
         names={Object.fromEntries(photos.map((p) => [p.id, baseName(p.path)]))}
         favoriteById={Object.fromEntries(photos.map((p) => [p.id, !!p.favorite]))}
         loadWindow={(id) => getPhoto(id).then((p) => ({ current: p, prev: null, next: null }))}
+        canHide={canHide}
         onOpenPerson={onOpenPerson}
         onOpenSimilar={onOpenSimilar}
       />
