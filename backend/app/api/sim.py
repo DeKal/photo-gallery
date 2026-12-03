@@ -45,7 +45,13 @@ def list_sim_clusters(
     ).join(
         PhotoSimCluster,
         PhotoSimCluster.sim_cluster_id == SimCluster.id,
-    )
+    ).join(
+        # Count (and cover) only photos that actually show in the cluster grid:
+        # hidden (admin soft-hide) photos are excluded there, so the card count
+        # must exclude them too or it reads higher than the photos listed.
+        Photo,
+        Photo.id == PhotoSimCluster.photo_id,
+    ).where(Photo.hidden.is_(False))
     if album is not None:
         count_stmt = count_stmt.join(
             PhotoAlbum, PhotoAlbum.photo_id == PhotoSimCluster.photo_id

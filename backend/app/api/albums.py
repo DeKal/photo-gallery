@@ -54,7 +54,12 @@ def _album_out(session: Session, album: Album) -> AlbumOut:
     count = session.execute(
         select(func.count())
         .select_from(PhotoAlbum)
-        .where(PhotoAlbum.album_id == album.id)
+        .join(Photo, Photo.id == PhotoAlbum.photo_id)
+        .where(
+            PhotoAlbum.album_id == album.id,
+            Photo.error.is_(None),
+            Photo.hidden.is_(False),
+        )
     ).scalar_one()
 
     cover = None
@@ -101,11 +106,17 @@ def list_albums(session: Session = Depends(get_session)) -> list[AlbumOut]:
         return []
     ids = [a.id for a in albums]
 
-    # Photo count per album, one grouped query.
+    # Photo count per album, one grouped query. Excludes errored and hidden
+    # photos so the card count matches the album grid (which lists neither).
     counts = dict(
         session.execute(
             select(PhotoAlbum.album_id, func.count())
-            .where(PhotoAlbum.album_id.in_(ids))
+            .join(Photo, Photo.id == PhotoAlbum.photo_id)
+            .where(
+                PhotoAlbum.album_id.in_(ids),
+                Photo.error.is_(None),
+                Photo.hidden.is_(False),
+            )
             .group_by(PhotoAlbum.album_id)
         ).all()
     )
