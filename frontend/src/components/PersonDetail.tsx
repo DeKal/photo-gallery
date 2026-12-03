@@ -118,6 +118,11 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
   // them — they're the heaviest list and rarely needed on every visit.
   useEffect(() => {
     setLoading(true);
+    // Clear the previous person so switching people doesn't show the old hero
+    // (name, cover face, counts) until the new one loads — that stale paint
+    // reads as if nothing changed.
+    setPerson(null);
+    setName("");
     getPerson(personId, album)
       .then((p) => {
         setPerson(p);
