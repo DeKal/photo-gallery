@@ -194,6 +194,12 @@ export default function AllPhotosGrid({
     for (const p of items) m[p.id] = baseName(p.path);
     return m;
   }, [items]);
+  // Per-id favorite so the lightbox star renders synchronously (no per-photo fetch).
+  const favoriteById = useMemo(() => {
+    const m: Record<number, boolean> = {};
+    for (const p of items) m[p.id] = !!p.favorite;
+    return m;
+  }, [items]);
 
   return (
     <section className="flex flex-col flex-1">
@@ -448,6 +454,7 @@ export default function AllPhotosGrid({
         ids={ids}
         driveIds={driveIds}
         names={names}
+        favoriteById={favoriteById}
         canLoadMore={hasMore && !loading}
         onLoadMore={() => loadPage(items.length, order, debounced, false)}
         loadWindow={(id) =>

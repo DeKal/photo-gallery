@@ -12,9 +12,14 @@ interface Props {
   ids: number[];
   driveIds: Record<number, string | null>;
   names: Record<number, string>;
+  // Per-id favorite state from the host's loaded list, so the lightbox seeds the
+  // star synchronously (no per-photo detail fetch while paging in-list).
+  favoriteById?: Record<number, boolean>;
   // Fetch a standalone (deep-linked) photo plus its prev/next window, for when
   // `open` isn't in `ids`. The host decides whether prev/next are populated.
-  loadWindow: (id: number) => Promise<{ current: Photo; prev: Photo | null; next: Photo | null }>;
+  // `current` may carry `favorite` (from the detail fetch) so the lightbox can
+  // seed the star without its own round-trip.
+  loadWindow: (id: number) => Promise<{ current: Photo & { favorite?: boolean }; prev: Photo | null; next: Photo | null }>;
   // In-list paging past the last loaded image (host fetches the next page).
   canLoadMore?: boolean;
   onLoadMore?: () => void;
@@ -35,6 +40,7 @@ export default function PhotoViewer({
   ids,
   driveIds,
   names,
+  favoriteById,
   loadWindow,
   canLoadMore,
   onLoadMore,
@@ -44,7 +50,7 @@ export default function PhotoViewer({
   hiddenView,
 }: Props) {
   // The resolved standalone window + any fetch error. Only used in CASE 2.
-  const [win, setWin] = useState<{ current: Photo; prev: Photo | null; next: Photo | null } | null>(null);
+  const [win, setWin] = useState<{ current: Photo & { favorite?: boolean }; prev: Photo | null; next: Photo | null } | null>(null);
   const [err, setErr] = useState<unknown>(null);
 
   const inList = open != null && ids.includes(open);
@@ -102,6 +108,7 @@ export default function PhotoViewer({
         index={ids.indexOf(open)}
         driveIds={driveIds}
         names={names}
+        favoriteById={favoriteById}
         canLoadMore={canLoadMore}
         onLoadMore={onLoadMore}
         canHide={canHide}
@@ -133,12 +140,18 @@ export default function PhotoViewer({
   const lbIndex = Math.max(0, lbIds.indexOf(open));
   const lbDriveIds = Object.fromEntries(w.map((p) => [p.id, p.drive_file_id ?? null]));
   const lbNames = Object.fromEntries(w.map((p) => [p.id, baseName(p.path)]));
+  // Window photos carry favorite (from the detail fetch), so the star seeds
+  // synchronously for the centre and either neighbour.
+  const lbFavorites = Object.fromEntries(
+    w.map((p) => [p.id, !!(p as Photo & { favorite?: boolean }).favorite]),
+  );
   return (
     <Lightbox
       ids={lbIds}
       index={lbIndex}
       driveIds={lbDriveIds}
       names={lbNames}
+      favoriteById={lbFavorites}
       canHide={canHide}
       hiddenView={hiddenView}
       {...makeHandlers(lbIds)}

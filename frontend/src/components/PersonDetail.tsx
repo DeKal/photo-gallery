@@ -447,6 +447,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
         ids={photos.map((p) => p.id)}
         driveIds={Object.fromEntries(photos.map((p) => [p.id, p.drive_file_id ?? null]))}
         names={Object.fromEntries(photos.map((p) => [p.id, baseName(p.path)]))}
+        favoriteById={Object.fromEntries(photos.map((p) => [p.id, !!p.favorite]))}
         loadWindow={(id) => getPhoto(id).then((p) => ({ current: p, prev: null, next: null }))}
         onOpenPerson={onOpenPerson}
         onOpenSimilar={onOpenSimilar}

@@ -122,7 +122,7 @@ export default function SimilarGrid({
   const [openPhoto, setOpenPhoto] = usePhotoParam();
   // The id list + drive ids of whatever panel is on screen, lifted up so the
   // ?photo id can be mapped to a position in the lightbox.
-  const [panel, setPanel] = useState<{ ids: number[]; driveIds: Record<number, string | null>; names: Record<number, string> }>({ ids: [], driveIds: {}, names: {} });
+  const [panel, setPanel] = useState<{ ids: number[]; driveIds: Record<number, string | null>; names: Record<number, string>; favorites: Record<number, boolean> }>({ ids: [], driveIds: {}, names: {}, favorites: {} });
   const [query, setQuery] = useState("");
   // Debounce the name filter so typing doesn't re-filter on every keystroke.
   const [debounced, setDebounced] = useState("");
@@ -186,7 +186,7 @@ export default function SimilarGrid({
   // Reset the lifted panel list whenever the on-screen panel changes.
   const viewKey = view.kind === "clusters" ? "clusters" : view.kind === "cluster" ? `c${view.cluster.id}` : `s${view.photoId}`;
   useEffect(() => {
-    setPanel({ ids: [], driveIds: {}, names: {} });
+    setPanel({ ids: [], driveIds: {}, names: {}, favorites: {} });
   }, [viewKey]);
 
   const showLb = openPhoto != null && (view.kind === "cluster" || view.kind === "similar");
@@ -197,6 +197,7 @@ export default function SimilarGrid({
       ids={panel.ids}
       driveIds={panel.driveIds}
       names={panel.names}
+      favoriteById={panel.favorites}
       loadWindow={(id) => getPhoto(id).then((p) => ({ current: p, prev: null, next: null }))}
       onOpenPerson={onOpenPerson}
       onOpenSimilar={(pid) => {
@@ -228,7 +229,7 @@ export default function SimilarGrid({
           cluster={view.cluster}
           album={effectiveAlbum}
           onBack={goClusters}
-          onReady={(ids, driveIds, names) => setPanel({ ids, driveIds, names })}
+          onReady={(ids, driveIds, names, favorites) => setPanel({ ids, driveIds, names, favorites })}
           onPick={(id) => setOpenPhoto(id)}
         />
         {lb}
@@ -243,7 +244,7 @@ export default function SimilarGrid({
           photoId={view.photoId}
           album={effectiveAlbum}
           onBack={() => (view.kind === "similar" && view.from ? goCluster(view.from) : goClusters())}
-          onReady={(ids, driveIds, names) => setPanel({ ids, driveIds, names })}
+          onReady={(ids, driveIds, names) => setPanel({ ids, driveIds, names, favorites: {} })}
           onPick={(id) => setOpenPhoto(id)}
         />
         {lb}
@@ -396,7 +397,7 @@ function ClusterPhotos({
   cluster: SimCluster;
   album?: number;
   onBack: () => void;
-  onReady: (ids: number[], driveIds: Record<number, string | null>, names: Record<number, string>) => void;
+  onReady: (ids: number[], driveIds: Record<number, string | null>, names: Record<number, string>, favorites: Record<number, boolean>) => void;
   onPick: (id: number) => void;
 }) {
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -413,6 +414,7 @@ function ClusterPhotos({
           p.map((x) => x.id),
           Object.fromEntries(p.map((x) => [x.id, x.drive_file_id ?? null])),
           Object.fromEntries(p.map((x) => [x.id, baseName(x.path)])),
+          Object.fromEntries(p.map((x) => [x.id, !!x.favorite])),
         );
         setError(null);
       })

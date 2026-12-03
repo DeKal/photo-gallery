@@ -3,7 +3,6 @@ import {
   imageSources,
   getPhotoFaces,
   detachFaces,
-  getPhotoFavorite,
   setPhotoFavorite,
   getPhoto,
   hidePhoto,
@@ -46,6 +45,15 @@ interface Props {
   // and stays on the photo; the host grid reconciles on its next load.
   canHide?: boolean;
   hiddenView?: boolean;
+  // Per-id favorite state the caller already knows (from its loaded list or the
+  // deep-link window fetch). When the current id is present the viewer seeds the
+  // star synchronously instead of fetching its own detail — so it's right at
+  // first paint, like the image, with no per-photo round-trip while paging.
+  // Falls back to a fetch when an id is absent (e.g. a "More like this" result
+  // whose list didn't carry favorite). Hidden state isn't mapped: lists are
+  // uniform (normal views exclude hidden; the review view is all-hidden), so
+  // `hiddenView` already determines it.
+  favoriteById?: Record<number, boolean>;
 }
 
 // Retry cycles for the full image after all candidates fail (Drive 429s).
@@ -55,7 +63,7 @@ const MAX_FULL_RETRIES = 4;
 // navigation. Click the backdrop or press Escape to dismiss; ←/→ to page.
 // The same viewer is reused by All Photos, People and Similar — it fetches the
 // photo's people itself so every caller gets identical display + actions.
-export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, names, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore, canHide, hiddenView }: Props) {
+export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, names, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore, canHide, hiddenView, favoriteById }: Props) {
   const canFavorite = useCan("photoFavorite");
   const canAddToAlbum = useCan("albumAddPhoto");
   const canMoveFaces = useCan("faceMove");
@@ -131,24 +139,10 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
     };
   }, [id]);
 
-  // Favorite (star) state of the current photo. Fetched on open, toggled
+  // Favorite (star) state of the current photo. Seeded from the shared detail
+  // fetch below (one round-trip for hidden + favorite + not-found), toggled
   // optimistically by the star button and reverted if the write fails.
   const [favorite, setFavorite] = useState(false);
-  useEffect(() => {
-    if (id == null) return;
-    let alive = true;
-    setFavorite(false);
-    getPhotoFavorite(id)
-      .then((f) => {
-        if (alive) setFavorite(f.favorite);
-      })
-      .catch(() => {
-        if (alive) setFavorite(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [id]);
 
   const toggleFavorite = async () => {
     const next = !favorite;
@@ -169,14 +163,29 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
   // the viewer isn't an admin). Shown as a not-found overlay instead of leaving
   // the viewer spinning on an image that will never load.
   const [notFound, setNotFound] = useState(false);
+  // Favorite the caller already knows for this photo (undefined = not supplied,
+  // so fall back to a fetch). Read per-id so the effect doesn't re-run just
+  // because the map object identity changed.
+  const favHint = id != null ? favoriteById?.[id] : undefined;
   useEffect(() => {
     if (id == null) return;
+    // Caller already knows this photo's star state: seed it, no round-trip.
+    // Hidden is uniform per list, so it comes from hiddenView.
+    if (favHint !== undefined) {
+      setFavorite(favHint);
+      setHidden(hiddenView);
+      setNotFound(false);
+      return;
+    }
     let alive = true;
     setHidden(hiddenView);
     setNotFound(false);
+    setFavorite(false);
     getPhoto(id)
       .then((p) => {
-        if (alive) setHidden(!!p.hidden);
+        if (!alive) return;
+        setHidden(!!p.hidden);
+        setFavorite(!!p.favorite);
       })
       .catch((e) => {
         if (!alive) return;
@@ -188,7 +197,7 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
     return () => {
       alive = false;
     };
-  }, [id, hiddenView]);
+  }, [id, hiddenView, favHint]);
 
   // Toggle the current photo's hidden state in place — flip optimistically, call
   // the API, and stay on the photo. Deliberately does NOT drop the photo from

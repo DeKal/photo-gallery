@@ -75,11 +75,17 @@ class PhotoOut(BaseModel):
     path: str
     thumb_path: Optional[str] = None
     drive_file_id: Optional[str] = None
+    favorite: bool = False
     hidden: bool = False
 
 
 class PhotoDetailOut(PhotoOut):
-    """A single photo plus (optionally) its neighbors in a filtered listing."""
+    """A single photo plus (optionally) its neighbors in a filtered listing.
+
+    Inherits ``favorite``/``hidden`` from ``PhotoOut`` so a deep-linked viewer
+    gets the star state from the same detail call instead of a separate
+    round-trip.
+    """
 
     prev: Optional[PhotoOut] = None
     next: Optional[PhotoOut] = None

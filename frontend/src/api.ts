@@ -70,6 +70,7 @@ export interface Photo {
   path: string;
   thumb_path: string | null;
   drive_file_id?: string | null;
+  favorite?: boolean;
   hidden?: boolean;
 }
 
@@ -505,12 +506,8 @@ export function detachFaces(faceIds: number[]): Promise<{ detached: number }> {
   });
 }
 
-// Favorite (star) state of a single photo, and a setter. The lightbox fetches
-// the state when a photo opens and toggles it with the star button.
-export function getPhotoFavorite(photoId: number): Promise<{ id: number; favorite: boolean }> {
-  return request(`/photos/${photoId}/favorite`);
-}
-
+// Star a photo (the lightbox seeds the current state from the photo detail
+// fetch, and toggles it with this setter).
 export function setPhotoFavorite(
   photoId: number,
   favorite: boolean,
