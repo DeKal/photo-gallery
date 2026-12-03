@@ -63,13 +63,19 @@ export default function ImgWithFallback({
   const src =
     retry > 0 ? `${base}${base.includes("?") ? "&" : "?"}retry=${retry}` : base;
 
+  // The backoff-retry only makes sense for Google Drive URLs, which 429 under a
+  // burst and recover a second later. A failing same-origin /api URL is a hard
+  // 404 (missing/hidden) that will never succeed, so retrying it just spins —
+  // go straight to the placeholder instead.
+  const hasDriveSource = sources.some((s) => /googleusercontent\.com|drive\.google\.com/.test(s));
+
   const onError = () => {
     setLoaded(false);
     if (idx < sources.length - 1) {
       setIdx((i) => i + 1); // try the next candidate (e.g. local/thumb fallback)
       return;
     }
-    if (retry < MAX_RETRIES) {
+    if (hasDriveSource && retry < MAX_RETRIES) {
       // Exponential backoff with jitter: 0.5s, 1s, 2s, 4s (+ up to 0.4s).
       const delay = Math.min(8000, 500 * 2 ** retry) + Math.random() * 400;
       timer.current = window.setTimeout(() => {

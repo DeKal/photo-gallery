@@ -19,6 +19,7 @@ import {
 } from "../api";
 import Icon from "./Icon";
 import AlbumDialog from "./AlbumDialog";
+import NotFoundPanel from "./NotFoundPanel";
 import { useCan } from "../auth";
 import { useIsDesktop } from "../useIsDesktop";
 
@@ -165,16 +166,25 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
   // hidden view) correctly shows "Unhide". Falls back to the host's default
   // (the Hidden review view shows hidden photos) if the fetch fails.
   const [hidden, setHidden] = useState(hiddenView);
+  // True when the current photo can't be loaded (404 — missing, or hidden and
+  // the viewer isn't an admin). Shown as a not-found overlay instead of leaving
+  // the viewer spinning on an image that will never load.
+  const [notFound, setNotFound] = useState(false);
   useEffect(() => {
     if (id == null) return;
     let alive = true;
     setHidden(hiddenView);
+    setNotFound(false);
     getPhoto(id)
       .then((p) => {
         if (alive) setHidden(!!p.hidden);
       })
-      .catch(() => {
-        if (alive) setHidden(hiddenView);
+      .catch((e) => {
+        if (!alive) return;
+        // A 404 means the photo is gone or hidden-from-this-viewer: surface it.
+        // Any other error (network blip) just leaves the host default in place.
+        if (e instanceof Error && /failed: 404/.test(e.message)) setNotFound(true);
+        else setHidden(hiddenView);
       });
     return () => {
       alive = false;
@@ -370,6 +380,20 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
   }, [onClose, onIndexChange, index, count, canLoadMore, canFavorite, favorite, canHide, hidden]);
 
   if (id == null) return null;
+
+  if (notFound) {
+    return (
+      <div
+        data-testid="lightbox-not-found"
+        onClick={onClose}
+        className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#0b0d12]/95 backdrop-blur-lg"
+      >
+        <div onClick={(e) => e.stopPropagation()}>
+          <NotFoundPanel actionLabel="Close" onAction={onClose} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

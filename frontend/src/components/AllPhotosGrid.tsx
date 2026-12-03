@@ -5,6 +5,7 @@ import ImgWithFallback from "./ImgWithFallback";
 import Lightbox from "./Lightbox";
 import LoadingPill from "./LoadingPill";
 import Icon from "./Icon";
+import NotFoundPanel from "./NotFoundPanel";
 import { useCan } from "../auth";
 
 const PAGE = 120;
@@ -163,7 +164,7 @@ export default function AllPhotosGrid({
   }, [items]);
 
   const hasMore = items.length < total;
-  const ids = items.map((p) => p.id);
+  const ids = useMemo(() => items.map((p) => p.id), [items]);
 
   // Infinite scroll: when a sentinel below the grid scrolls into view, fetch the
   // next page. The manual "Load more" button stays as a fallback.
@@ -202,8 +203,14 @@ export default function AllPhotosGrid({
   // into the single-photo view with no blank frame.
   const [standalone, setStandalone] = useState<Photo | null>(null);
   const [standaloneError, setStandaloneError] = useState(false);
+  // Depend on membership (a boolean), not the `ids` array identity: `ids` is a
+  // fresh array whenever the grid re-renders (e.g. a page of thumbs loads in),
+  // and depending on it would re-run this effect, reset the error, and flash the
+  // not-found panel a second time. The boolean only flips when the open photo
+  // actually enters/leaves the loaded list.
+  const openInList = openPhoto != null && ids.includes(openPhoto);
   useEffect(() => {
-    if (openPhoto == null || ids.includes(openPhoto)) {
+    if (openPhoto == null || openInList) {
       setStandalone(null);
       setStandaloneError(false);
       return;
@@ -224,7 +231,7 @@ export default function AllPhotosGrid({
     return () => {
       live = false;
     };
-  }, [openPhoto, ids, standalone?.id]);
+  }, [openPhoto, openInList, standalone?.id]);
 
   return (
     <section className="flex flex-col flex-1">
@@ -489,16 +496,7 @@ export default function AllPhotosGrid({
             return (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
                 {standaloneError ? (
-                  <div className="flex flex-col items-center gap-space-md text-center px-6">
-                    <Icon name="broken_image" className="text-[40px] text-outline" />
-                    <p className="text-body-md text-on-surface-variant">Photo not found.</p>
-                    <button
-                      onClick={() => setOpenPhoto(null)}
-                      className="h-10 px-4 rounded-xl bg-surface-container-high border border-outline-variant text-on-surface text-label-md font-label-md hover:border-primary/50 transition-all"
-                    >
-                      Back to library
-                    </button>
-                  </div>
+                  <NotFoundPanel onAction={() => setOpenPhoto(null)} />
                 ) : (
                   <LoadingPill />
                 )}

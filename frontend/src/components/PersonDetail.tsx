@@ -18,6 +18,7 @@ import {
 import ImgWithFallback from "./ImgWithFallback";
 import Lightbox from "./Lightbox";
 import LoadingPill from "./LoadingPill";
+import NotFoundPanel from "./NotFoundPanel";
 import { usePhotoParam } from "../useRouteState";
 import Icon from "./Icon";
 import { useCan } from "../auth";
@@ -137,7 +138,10 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
 
   // Resolve a deep-linked photo that isn't among this person's photos. Wait for
   // the person's list to finish loading first (so an in-set photo just opens
-  // from the list); only then fetch the odd one out.
+  // from the list); only then fetch the odd one out. Depend on membership (a
+  // boolean), not the `photos` array identity, so a re-render (new array) doesn't
+  // re-run this, reset the error, and flash the not-found panel twice.
+  const openInPhotos = openPhoto != null && photos.some((p) => p.id === openPhoto);
   useEffect(() => {
     if (openPhoto == null) {
       setStandalone(null);
@@ -145,7 +149,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
       return;
     }
     if (loadingPhotos) return;
-    if (photos.some((p) => p.id === openPhoto)) {
+    if (openInPhotos) {
       setStandalone(null);
       setStandaloneError(false);
       return;
@@ -166,7 +170,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
     return () => {
       live = false;
     };
-  }, [openPhoto, photos, loadingPhotos, standalone?.id]);
+  }, [openPhoto, openInPhotos, loadingPhotos, standalone?.id]);
 
   async function loadFaces() {
     if (facesLoaded || loadingFaces) return;
@@ -484,16 +488,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
             return (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
                 {standaloneError ? (
-                  <div className="flex flex-col items-center gap-space-md text-center px-6">
-                    <Icon name="broken_image" className="text-[40px] text-outline" />
-                    <p className="text-body-md text-on-surface-variant">Photo not found.</p>
-                    <button
-                      onClick={() => setOpenPhoto(null)}
-                      className="h-10 px-4 rounded-xl bg-surface-container-high border border-outline-variant text-on-surface text-label-md font-label-md hover:border-primary/50 transition-all"
-                    >
-                      Close
-                    </button>
-                  </div>
+                  <NotFoundPanel actionLabel="Close" onAction={() => setOpenPhoto(null)} />
                 ) : (
                   <LoadingPill />
                 )}
