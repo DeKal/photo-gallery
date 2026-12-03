@@ -392,14 +392,6 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                     {total}
                   </span>
                 </div>
-                <div className="self-start sm:self-auto flex items-center bg-surface-container rounded-lg border border-outline-variant p-0.5">
-                  <span className="p-1 rounded bg-surface-container-high text-primary" title="Dense grid">
-                    <Icon name="grid_view" className="text-[16px]" />
-                  </span>
-                  <span className="p-1 rounded text-outline" title="Comfortable grid">
-                    <Icon name="view_module" className="text-[16px]" />
-                  </span>
-                </div>
               </div>
 
               {loadingPhotos && photos.length === 0 && <LoadingPill />}
