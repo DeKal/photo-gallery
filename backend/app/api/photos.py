@@ -164,7 +164,6 @@ def list_photos(
             PhotoListItem(
                 id=p.id,
                 path=p.path,
-                thumb_path=p.thumb_path,
                 width=p.width,
                 height=p.height,
                 taken_at=p.taken_at,

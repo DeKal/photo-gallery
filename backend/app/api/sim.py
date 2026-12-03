@@ -172,7 +172,6 @@ def similar_photos(
             ImageEmbedding.photo_id,
             distance,
             Photo.path,
-            Photo.thumb_path,
             Photo.drive_file_id,
         )
         .join(Photo, Photo.id == ImageEmbedding.photo_id)
@@ -189,8 +188,7 @@ def similar_photos(
             photo_id=pid,
             distance=float(dist),
             path=path,
-            thumb_path=thumb_path,
             drive_file_id=drive_file_id,
         )
-        for pid, dist, path, thumb_path, drive_file_id in rows
+        for pid, dist, path, drive_file_id in rows
     ]

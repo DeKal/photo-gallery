@@ -68,7 +68,6 @@ export interface Person {
 export interface Photo {
   id: number;
   path: string;
-  thumb_path: string | null;
   drive_file_id?: string | null;
   favorite?: boolean;
   hidden?: boolean;
@@ -78,7 +77,6 @@ export interface Face {
   id: number;
   photo_id: number;
   det_score: number;
-  thumb_path: string | null;
   is_cover: boolean;
 }
 
@@ -95,7 +93,6 @@ export interface SimilarPhoto {
   photo_id: number;
   distance: number;
   path?: string | null;
-  thumb_path: string | null;
   drive_file_id?: string | null;
 }
 
@@ -425,7 +422,6 @@ export interface PhotoPerson {
 export interface PhotoListItem {
   id: number;
   path: string;
-  thumb_path: string | null;
   width: number | null;
   height: number | null;
   taken_at: string | null;

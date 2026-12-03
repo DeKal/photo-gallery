@@ -368,7 +368,6 @@ def list_person_faces(
             id=f.id,
             photo_id=f.photo_id,
             det_score=f.det_score,
-            thumb_path=f.thumb_path,
             is_cover=(f.id == person.cover_face_id),
         )
         for f in faces

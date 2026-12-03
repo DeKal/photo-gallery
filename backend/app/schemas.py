@@ -73,7 +73,6 @@ class PhotoOut(BaseModel):
 
     id: int
     path: str
-    thumb_path: Optional[str] = None
     drive_file_id: Optional[str] = None
     favorite: bool = False
     hidden: bool = False
@@ -130,7 +129,6 @@ class PhotoListItem(BaseModel):
 
     id: int
     path: str
-    thumb_path: Optional[str] = None
     width: Optional[int] = None
     height: Optional[int] = None
     taken_at: Optional[datetime] = None
@@ -170,7 +168,6 @@ class SimilarPhoto(BaseModel):
     photo_id: int
     distance: float
     path: Optional[str] = None
-    thumb_path: Optional[str] = None
     drive_file_id: Optional[str] = None
 
 
@@ -186,7 +183,6 @@ class FaceOut(BaseModel):
     id: int
     photo_id: int
     det_score: float
-    thumb_path: Optional[str] = None
     is_cover: bool = False
 
 
