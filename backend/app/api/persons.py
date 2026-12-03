@@ -18,6 +18,7 @@ from app.schemas import (
     PersonListOut,
     PersonOut,
     PhotoOut,
+    PhotoPageOut,
     RenameRequest,
     SetCoverRequest,
 )
@@ -286,17 +287,22 @@ def get_person(
     return _person_out(session, person, album)
 
 
-@router.get("/persons/{person_id}/photos", response_model=list[PhotoOut])
+@router.get("/persons/{person_id}/photos", response_model=PhotoPageOut)
 def list_person_photos(
     person_id: int,
     album: int | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     session: Session = Depends(get_session),
-) -> list[Photo]:
-    """Distinct photos that have at least one face assigned to this person.
+) -> PhotoPageOut:
+    """A page of distinct photos with at least one face assigned to this person.
 
     When ``album`` is given, restricted to photos that are in the album. Hidden
     (admin soft-hide) photos never appear here — this view has no hidden filter,
     and hidden is only ever revealed by the explicit filter in All Photos.
+    ``limit``/``offset`` paginate so the UI loads photos in pages rather than
+    fetching every photo of the person at once; ``total`` is the full count
+    before slicing.
     """
     person = session.get(Person, person_id)
     if person is None:
@@ -308,25 +314,42 @@ def list_person_photos(
         .join(FacePerson, FacePerson.face_id == Face.id)
         .where(FacePerson.person_id == person_id, Photo.hidden.is_(False))
     )
+    # Count of distinct photos under the same join + filter, computed before
+    # slicing so the client knows the full size of the listing.
+    count_stmt = (
+        select(func.count(func.distinct(Photo.id)))
+        .select_from(Photo)
+        .join(Face, Face.photo_id == Photo.id)
+        .join(FacePerson, FacePerson.face_id == Face.id)
+        .where(FacePerson.person_id == person_id, Photo.hidden.is_(False))
+    )
     if album is not None:
         stmt = stmt.join(
             PhotoAlbum, PhotoAlbum.photo_id == Photo.id
         ).where(PhotoAlbum.album_id == album)
+        count_stmt = count_stmt.join(
+            PhotoAlbum, PhotoAlbum.photo_id == Photo.id
+        ).where(PhotoAlbum.album_id == album)
+
+    total = session.execute(count_stmt).scalar_one()
     # Newest first. Ordered by the selected columns directly (not a coalesce
     # expression) because SELECT DISTINCT requires every ORDER BY term to appear
     # in the select list: taken_at first (nulls last), then scanned_at, then id.
     photos = (
         session.execute(
-            stmt.distinct().order_by(
+            stmt.distinct()
+            .order_by(
                 Photo.taken_at.desc().nulls_last(),
                 Photo.scanned_at.desc().nulls_last(),
                 Photo.id.desc(),
             )
+            .limit(limit)
+            .offset(offset)
         )
         .scalars()
         .all()
     )
-    return list(photos)
+    return PhotoPageOut(total=total, items=list(photos))
 
 
 @router.get("/persons/{person_id}/faces", response_model=list[FaceOut])

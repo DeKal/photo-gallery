@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   getSimClusters,
@@ -15,6 +15,7 @@ import {
 } from "../api";
 import { usePhotoParam } from "../useRouteState";
 import { useIncremental } from "../useIncremental";
+import { usePagedList } from "../usePagedList";
 import { useCan } from "../auth";
 import ImgWithFallback from "./ImgWithFallback";
 import PhotoViewer from "./PhotoViewer";
@@ -125,6 +126,9 @@ export default function SimilarGrid({
   // The id list + drive ids of whatever panel is on screen, lifted up so the
   // ?photo id can be mapped to a position in the lightbox.
   const [panel, setPanel] = useState<{ ids: number[]; driveIds: Record<number, string | null>; names: Record<number, string>; favorites: Record<number, boolean> }>({ ids: [], driveIds: {}, names: {}, favorites: {} });
+  // Paging lifted from the cluster-photo child so the shared lightbox can page
+  // past the loaded window (All-Photos-style). Only meaningful in cluster view.
+  const [clusterPage, setClusterPage] = useState<{ hasMore: boolean; loadMore: () => void }>({ hasMore: false, loadMore: () => {} });
   const [query, setQuery] = useState("");
   // Debounce the name filter so typing doesn't re-filter on every keystroke.
   const [debounced, setDebounced] = useState("");
@@ -189,6 +193,7 @@ export default function SimilarGrid({
   const viewKey = view.kind === "clusters" ? "clusters" : view.kind === "cluster" ? `c${view.cluster.id}` : `s${view.photoId}`;
   useEffect(() => {
     setPanel({ ids: [], driveIds: {}, names: {}, favorites: {} });
+    setClusterPage({ hasMore: false, loadMore: () => {} });
   }, [viewKey]);
 
   const showLb = openPhoto != null && (view.kind === "cluster" || view.kind === "similar");
@@ -200,6 +205,8 @@ export default function SimilarGrid({
       driveIds={panel.driveIds}
       names={panel.names}
       favoriteById={panel.favorites}
+      canLoadMore={view.kind === "cluster" && clusterPage.hasMore}
+      onLoadMore={view.kind === "cluster" ? clusterPage.loadMore : undefined}
       loadWindow={(id) => getPhoto(id).then((p) => ({ current: p, prev: null, next: null }))}
       canHide={canHide}
       onOpenPerson={onOpenPerson}
@@ -233,6 +240,7 @@ export default function SimilarGrid({
           album={effectiveAlbum}
           onBack={goClusters}
           onReady={(ids, driveIds, names, favorites) => setPanel({ ids, driveIds, names, favorites })}
+          onPage={(p) => setClusterPage(p)}
           onPick={(id) => setOpenPhoto(id)}
         />
         {lb}
@@ -395,49 +403,54 @@ function ClusterPhotos({
   album,
   onBack,
   onReady,
+  onPage,
   onPick,
 }: {
   cluster: SimCluster;
   album?: number;
   onBack: () => void;
   onReady: (ids: number[], driveIds: Record<number, string | null>, names: Record<number, string>, favorites: Record<number, boolean>) => void;
+  // Lift paging up so the parent's shared lightbox can page past the loaded set.
+  onPage?: (p: { hasMore: boolean; loadMore: () => void }) => void;
   onPick: (id: number) => void;
 }) {
-  const [photos, setPhotos] = useState<Photo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const { count: visibleCount, sentinelRef } = useIncremental(photos.length);
+  const fetchPage = useCallback(
+    (limit: number, offset: number) => getSimClusterPhotos(cluster.id, album, limit, offset),
+    [cluster.id, album],
+  );
+  const { items: photos, total, loading, error, hasMore, sentinelRef, loadMore } =
+    usePagedList<Photo>(fetchPage, 200);
 
+  // Lift the accumulated list to the parent after each page so the shared
+  // lightbox's `ids` grows as the user scrolls.
   useEffect(() => {
-    setLoading(true);
-    getSimClusterPhotos(cluster.id, album)
-      .then((p) => {
-        setPhotos(p);
-        onReady(
-          p.map((x) => x.id),
-          Object.fromEntries(p.map((x) => [x.id, x.drive_file_id ?? null])),
-          Object.fromEntries(p.map((x) => [x.id, baseName(x.path)])),
-          Object.fromEntries(p.map((x) => [x.id, !!x.favorite])),
-        );
-        setError(null);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setLoading(false));
+    onReady(
+      photos.map((x) => x.id),
+      Object.fromEntries(photos.map((x) => [x.id, x.drive_file_id ?? null])),
+      Object.fromEntries(photos.map((x) => [x.id, baseName(x.path)])),
+      Object.fromEntries(photos.map((x) => [x.id, !!x.favorite])),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cluster.id, album]);
+  }, [photos]);
+
+  // Hand paging controls to the parent so its lightbox gets canLoadMore/onLoadMore.
+  useEffect(() => {
+    onPage?.({ hasMore, loadMore });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasMore, loadMore]);
 
   return (
     <div>
-      <BackHeader onBack={onBack} title={cluster.label ?? `Cluster ${cluster.id}`} hint={`${photos.length} photos · click any photo to view`} />
+      <BackHeader onBack={onBack} title={cluster.label ?? `Cluster ${cluster.id}`} hint={`${total} photos · click any photo to view`} />
       {error && (
         <div className="mb-4 text-body-sm text-error flex items-center gap-1.5">
           <Icon name="error" className="text-base" />
           {error}
         </div>
       )}
-      {loading && <LoadingPill />}
+      {loading && photos.length === 0 && <LoadingPill />}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
-        {photos.slice(0, visibleCount).map((photo) => (
+        {photos.map((photo) => (
           <PhotoTile
             key={photo.id}
             testid="cluster-photo"
@@ -447,8 +460,17 @@ function ClusterPhotos({
           />
         ))}
       </div>
-      {visibleCount < photos.length && (
-        <div ref={sentinelRef} className="h-4 w-full" aria-hidden="true" />
+      {hasMore && (
+        <div ref={sentinelRef} className="flex justify-center pt-space-md">
+          <button
+            onClick={loadMore}
+            disabled={loading}
+            className="px-space-lg py-2 rounded-xl bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-label-md font-label-md flex items-center gap-2 transition-colors disabled:opacity-45"
+          >
+            <Icon name={loading ? "progress_activity" : "expand_more"} className={`text-base ${loading ? "animate-spin" : ""}`} />
+            {loading ? "Loading…" : `Load more (${photos.length} / ${total})`}
+          </button>
+        </div>
       )}
     </div>
   );

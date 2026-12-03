@@ -148,6 +148,13 @@ class PhotoListOut(BaseModel):
     items: list[PhotoListItem]
 
 
+class PhotoPageOut(BaseModel):
+    """A page of a photo listing (person/cluster photos) plus total count."""
+
+    total: int
+    items: list[PhotoOut]
+
+
 class SimClusterOut(BaseModel):
     """A visual-similarity cluster with a cover photo and member count."""
 

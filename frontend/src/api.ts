@@ -327,8 +327,24 @@ export function getPerson(id: number, album?: number): Promise<Person> {
   return request(`/persons/${id}${album != null ? `?album=${album}` : ""}`);
 }
 
-export function getPersonPhotos(id: number, album?: number): Promise<Photo[]> {
-  return request(`/persons/${id}/photos${album != null ? `?album=${album}` : ""}`);
+// A page of a photo listing (person/cluster photos) plus the total count, so the
+// grids can page the server (limit/offset) instead of fetching every photo.
+export interface PhotoPage {
+  total: number;
+  items: Photo[];
+}
+
+export function getPersonPhotos(
+  id: number,
+  album?: number,
+  limit = 200,
+  offset = 0,
+): Promise<PhotoPage> {
+  const qs = new URLSearchParams();
+  if (album != null) qs.set("album", String(album));
+  qs.set("limit", String(limit));
+  qs.set("offset", String(offset));
+  return request(`/persons/${id}/photos?${qs.toString()}`);
 }
 
 export function getPersonFaces(id: number, album?: number, limit = 200): Promise<Face[]> {
@@ -403,8 +419,17 @@ export function getSimClusters(album?: number): Promise<SimCluster[]> {
   return request(`/sim-clusters${album != null ? `?album=${album}` : ""}`);
 }
 
-export function getSimClusterPhotos(id: number, album?: number): Promise<Photo[]> {
-  return request(`/sim-clusters/${id}/photos${album != null ? `?album=${album}` : ""}`);
+export function getSimClusterPhotos(
+  id: number,
+  album?: number,
+  limit = 200,
+  offset = 0,
+): Promise<PhotoPage> {
+  const qs = new URLSearchParams();
+  if (album != null) qs.set("album", String(album));
+  qs.set("limit", String(limit));
+  qs.set("offset", String(offset));
+  return request(`/sim-clusters/${id}/photos?${qs.toString()}`);
 }
 
 export function getSimilar(photoId: number, k = 50, album?: number): Promise<SimilarPhoto[]> {

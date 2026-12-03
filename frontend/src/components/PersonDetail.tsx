@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import {
   getPerson,
@@ -19,7 +19,7 @@ import ImgWithFallback from "./ImgWithFallback";
 import PhotoViewer from "./PhotoViewer";
 import LoadingPill from "./LoadingPill";
 import { usePhotoParam } from "../useRouteState";
-import { useIncremental } from "../useIncremental";
+import { usePagedList } from "../usePagedList";
 import Icon from "./Icon";
 import { useCan } from "../auth";
 
@@ -69,10 +69,8 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
   const canSetCover = useCan("personCover");
   const canHide = useCan("photoHide");
   const [person, setPerson] = useState<Person | null>(null);
-  const [photos, setPhotos] = useState<Photo[]>([]);
   const [faces, setFaces] = useState<Face[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadingPhotos, setLoadingPhotos] = useState(true);
   const [facesOpen, setFacesOpen] = useState(false);
   const [facesLoaded, setFacesLoaded] = useState(false);
   const [loadingFaces, setLoadingFaces] = useState(false);
@@ -83,10 +81,21 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
   const [showAllFaces, setShowAllFaces] = useState(false);
   const [openPhoto, setOpenPhoto] = usePhotoParam();
   const [exporting, setExporting] = useState(false);
-  // Render the (potentially huge) photo grid progressively so the DOM stays
-  // small — a 700+ tile grid otherwise thrashes (tiles blank out and reload on
-  // scroll as the browser evicts offscreen images).
-  const { count: visibleCount, sentinelRef } = useIncremental(photos.length);
+  // Server-paged photo grid (200 per page, infinite scroll). A stable fetcher
+  // keyed on person/album resets and reloads from the top when either changes.
+  const fetchPhotosPage = useCallback(
+    (limit: number, offset: number) => getPersonPhotos(personId, album, limit, offset),
+    [personId, album],
+  );
+  const {
+    items: photos,
+    total,
+    loading: loadingPhotos,
+    error: photosError,
+    hasMore,
+    sentinelRef,
+    loadMore,
+  } = usePagedList<Photo>(fetchPhotosPage, 200);
 
   // Download the person's current cover face crop. Falls back to the best
   // member face if no cover is set yet.
@@ -117,14 +126,6 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false));
-  }, [personId, album]);
-
-  useEffect(() => {
-    setLoadingPhotos(true);
-    getPersonPhotos(personId, album)
-      .then((ph) => setPhotos(ph))
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setLoadingPhotos(false));
   }, [personId, album]);
 
   // Reset the lazy faces panel whenever we switch person/album.
@@ -211,10 +212,10 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
           </button>
         </div>
 
-        {error && (
+        {(error || photosError) && (
           <div className="text-body-sm text-error flex items-center gap-1.5">
             <Icon name="error" className="text-base" />
-            {error}
+            {error ?? photosError}
           </div>
         )}
         {loading && <LoadingPill />}
@@ -255,8 +256,8 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                   <div>
                     <h1 className="text-headline-md font-headline-lg font-bold text-white tracking-tight">{displayName}</h1>
                     <p className="text-body-sm font-body-sm text-outline mt-1">
-                      {person.face_count} {person.face_count === 1 ? "face" : "faces"} · {photos.length}{" "}
-                      {photos.length === 1 ? "photo" : "photos"}
+                      {person.face_count} {person.face_count === 1 ? "face" : "faces"} · {total}{" "}
+                      {total === 1 ? "photo" : "photos"}
                     </p>
                   </div>
 
@@ -388,7 +389,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                     Photos containing {displayName}
                   </h2>
                   <span className="px-2 py-0.5 rounded-full text-label-sm font-label-sm bg-surface-container-high text-on-surface-variant border border-outline-variant font-mono">
-                    {photos.length}
+                    {total}
                   </span>
                 </div>
                 <div className="self-start sm:self-auto flex items-center bg-surface-container rounded-lg border border-outline-variant p-0.5">
@@ -407,7 +408,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
               )}
 
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                {photos.slice(0, visibleCount).map((photo) => (
+                {photos.map((photo) => (
                   <div
                     key={photo.id}
                     data-testid="person-photo"
@@ -427,14 +428,23 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                 ))}
               </div>
 
-              {/* Grows the rendered slice as it nears the viewport. */}
-              {visibleCount < photos.length && (
-                <div ref={sentinelRef} className="h-4 w-full" aria-hidden="true" />
+              {/* Infinite scroll sentinel + manual fallback to page in more. */}
+              {hasMore && (
+                <div ref={sentinelRef} className="flex justify-center pt-space-md">
+                  <button
+                    onClick={loadMore}
+                    disabled={loadingPhotos}
+                    className="px-space-lg py-2 rounded-xl bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-label-md font-label-md flex items-center gap-2 transition-colors disabled:opacity-45"
+                  >
+                    <Icon name={loadingPhotos ? "progress_activity" : "expand_more"} className={`text-base ${loadingPhotos ? "animate-spin" : ""}`} />
+                    {loadingPhotos ? "Loading…" : `Load more (${photos.length} / ${total})`}
+                  </button>
+                </div>
               )}
 
               {photos.length > 0 && (
                 <div className="pt-space-md flex items-center justify-between text-body-sm font-body-sm text-outline border-t border-outline-variant">
-                  <span>Showing {photos.length} tagged {photos.length === 1 ? "image" : "images"}</span>
+                  <span>Showing {photos.length} of {total} tagged {total === 1 ? "image" : "images"}</span>
                 </div>
               )}
             </section>
@@ -449,6 +459,8 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
         driveIds={Object.fromEntries(photos.map((p) => [p.id, p.drive_file_id ?? null]))}
         names={Object.fromEntries(photos.map((p) => [p.id, baseName(p.path)]))}
         favoriteById={Object.fromEntries(photos.map((p) => [p.id, !!p.favorite]))}
+        canLoadMore={hasMore && !loadingPhotos}
+        onLoadMore={loadMore}
         loadWindow={(id) => getPhoto(id).then((p) => ({ current: p, prev: null, next: null }))}
         canHide={canHide}
         onOpenPerson={onOpenPerson}

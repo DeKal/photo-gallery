@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { getPhotos, getPhoto, getAlbums, removePhotosFromAlbum, setAlbumCover, hidePhoto, unhidePhoto, thumbSources, baseName, type Album, type PhotoListItem, type PhotoOrder } from "../api";
+import { usePagedList } from "../usePagedList";
 import { usePhotoParam } from "../useRouteState";
 import ImgWithFallback from "./ImgWithFallback";
 import PhotoViewer from "./PhotoViewer";
@@ -55,13 +56,12 @@ export default function AllPhotosGrid({
   const canRemovePhoto = useCan("albumRemovePhoto");
   const canHide = useCan("photoHide");
   const canShowHidden = useCan("photoShowHidden");
-  const [items, setItems] = useState<PhotoListItem[]>([]);
-  const [total, setTotal] = useState(0);
   const [order, setOrder] = useState<PhotoOrder>("newest");
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Errors from the per-tile actions below (remove-from-album / hide); load
+  // errors come from the paging hook.
+  const [actionError, setActionError] = useState<string | null>(null);
   // The open photo lives in the `?photo=<id>` query so it's part of the URL.
   const [openPhoto, setOpenPhoto] = usePhotoParam();
   // In the global library view, let the user narrow to a single album. When the
@@ -75,17 +75,18 @@ export default function AllPhotosGrid({
   const [showHidden, setShowHidden] = useState(false);
 
   const albumId = album?.id ?? albumFilter ?? undefined;
-  const loadPage = useCallback((offset: number, ord: PhotoOrder, q: string, replace: boolean) => {
-    setLoading(true);
-    getPhotos(PAGE, offset, ord, q, albumId, favorites, { hiddenOnly: showHidden })
-      .then((page) => {
-        setTotal(page.total);
-        setItems((prev) => (replace ? page.items : [...prev, ...page.items]));
-        setError(null);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setLoading(false));
-  }, [albumId, favorites, showHidden]);
+  // Stable page fetcher for the paging hook; a new identity (when order, search,
+  // album, favorites or the hidden view change) resets the grid and reloads from
+  // the top. All Photos keeps its 120-per-page size (only the person/cluster
+  // grids use 200).
+  const fetchPage = useCallback(
+    (limit: number, offset: number) =>
+      getPhotos(limit, offset, order, debounced, albumId, favorites, { hiddenOnly: showHidden }),
+    [order, debounced, albumId, favorites, showHidden],
+  );
+  const { items, total, loading, error: loadError, hasMore, sentinelRef, loadMore, setItems, setTotal } =
+    usePagedList<PhotoListItem>(fetchPage, PAGE);
+  const error = loadError ?? actionError;
 
   // Album options for the library-view filter (not needed when album-pinned).
   useEffect(() => {
@@ -102,7 +103,7 @@ export default function AllPhotosGrid({
       setItems((prev) => prev.filter((p) => p.id !== photoId));
       setTotal((t) => Math.max(0, t - 1));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -117,7 +118,7 @@ export default function AllPhotosGrid({
       setItems((prev) => prev.filter((p) => p.id !== photoId));
       setTotal((t) => Math.max(0, t - 1));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -136,7 +137,7 @@ export default function AllPhotosGrid({
       setCoverId(photoId);
       onAlbumChanged?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -145,11 +146,6 @@ export default function AllPhotosGrid({
     const t = setTimeout(() => setDebounced(query), 250);
     return () => clearTimeout(t);
   }, [query]);
-
-  useEffect(() => {
-    setItems([]);
-    loadPage(0, order, debounced, true);
-  }, [order, debounced, loadPage]);
 
   const groups = useMemo(() => {
     const out: { label: string; photos: PhotoListItem[] }[] = [];
@@ -162,26 +158,8 @@ export default function AllPhotosGrid({
     return out;
   }, [items]);
 
-  const hasMore = items.length < total;
   const ids = useMemo(() => items.map((p) => p.id), [items]);
 
-  // Infinite scroll: when a sentinel below the grid scrolls into view, fetch the
-  // next page. The manual "Load more" button stays as a fallback.
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el || !hasMore || loading) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          loadPage(items.length, order, debounced, false);
-        }
-      },
-      { rootMargin: "600px" },
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, [hasMore, loading, items.length, order, debounced, loadPage]);
   // Per-id Drive file id so the lightbox can show the Drive image (fallback: local).
   const driveIds = useMemo(() => {
     const m: Record<number, string | null> = {};
@@ -413,7 +391,7 @@ export default function AllPhotosGrid({
         {hasMore && items.length > 0 && (
           <div ref={sentinelRef} className="flex justify-center pt-2">
             <button
-              onClick={() => loadPage(items.length, order, debounced, false)}
+              onClick={loadMore}
               disabled={loading}
               className="px-space-lg py-2 rounded-xl bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-label-md font-label-md flex items-center gap-2 transition-colors disabled:opacity-45"
             >
@@ -433,7 +411,7 @@ export default function AllPhotosGrid({
         names={names}
         favoriteById={favoriteById}
         canLoadMore={hasMore && !loading}
-        onLoadMore={() => loadPage(items.length, order, debounced, false)}
+        onLoadMore={loadMore}
         loadWindow={(id) =>
           getPhoto(id, { neighbors: true, order, q: debounced, album: albumId, favorites, hiddenOnly: showHidden })
             .then((p) => ({ current: p, prev: p.prev ?? null, next: p.next ?? null }))

@@ -18,7 +18,7 @@ from app.models import (
     SimCluster,
     UNCLUSTERED_LABEL,
 )
-from app.schemas import PhotoOut, SimClusterOut, SimilarPhoto
+from app.schemas import PhotoOut, PhotoPageOut, SimClusterOut, SimilarPhoto
 
 router = APIRouter()
 
@@ -111,16 +111,21 @@ def list_sim_clusters(
     ]
 
 
-@router.get("/sim-clusters/{cluster_id}/photos", response_model=list[PhotoOut])
+@router.get("/sim-clusters/{cluster_id}/photos", response_model=PhotoPageOut)
 def list_sim_cluster_photos(
     cluster_id: int,
     album: int | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     session: Session = Depends(get_session),
-) -> list[Photo]:
-    """Photos belonging to a similarity cluster, or 404 if it does not exist.
+) -> PhotoPageOut:
+    """A page of photos belonging to a similarity cluster, or 404 if it does not exist.
 
     When ``album`` is given, restricted to photos that are in the album. Hidden
     (admin soft-hide) photos never appear here (no hidden filter in this view).
+    ``limit``/``offset`` paginate so the UI loads photos in pages rather than
+    fetching every photo of the cluster at once; ``total`` is the full count
+    before slicing.
     """
     if session.get(SimCluster, cluster_id) is None:
         raise HTTPException(status_code=404, detail="sim cluster not found")
@@ -130,17 +135,32 @@ def list_sim_cluster_photos(
         .join(PhotoSimCluster, PhotoSimCluster.photo_id == Photo.id)
         .where(PhotoSimCluster.sim_cluster_id == cluster_id, Photo.hidden.is_(False))
     )
+    # Count under the same join + filter, computed before slicing so the client
+    # knows the full size of the listing.
+    count_stmt = (
+        select(func.count(func.distinct(Photo.id)))
+        .select_from(Photo)
+        .join(PhotoSimCluster, PhotoSimCluster.photo_id == Photo.id)
+        .where(PhotoSimCluster.sim_cluster_id == cluster_id, Photo.hidden.is_(False))
+    )
     if album is not None:
         stmt = stmt.join(
             PhotoAlbum, PhotoAlbum.photo_id == Photo.id
         ).where(PhotoAlbum.album_id == album)
+        count_stmt = count_stmt.join(
+            PhotoAlbum, PhotoAlbum.photo_id == Photo.id
+        ).where(PhotoAlbum.album_id == album)
+
+    total = session.execute(count_stmt).scalar_one()
     photos = session.execute(
         stmt.order_by(
             func.coalesce(Photo.taken_at, Photo.scanned_at).desc().nulls_last(),
             Photo.id.desc(),
         )
+        .limit(limit)
+        .offset(offset)
     ).scalars().all()
-    return list(photos)
+    return PhotoPageOut(total=total, items=list(photos))
 
 
 @router.get("/photos/{photo_id}/similar", response_model=list[SimilarPhoto])
