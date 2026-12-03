@@ -4,6 +4,7 @@ import {
   getSimClusters,
   getSimClusterPhotos,
   getSimilar,
+  getPhoto,
   getAlbums,
   thumbSources,
   baseName,
@@ -13,8 +14,9 @@ import {
   type SimilarPhoto,
 } from "../api";
 import { usePhotoParam } from "../useRouteState";
+import { useIncremental } from "../useIncremental";
 import ImgWithFallback from "./ImgWithFallback";
-import Lightbox from "./Lightbox";
+import PhotoViewer from "./PhotoViewer";
 import LoadingPill from "./LoadingPill";
 import Icon from "./Icon";
 
@@ -187,36 +189,37 @@ export default function SimilarGrid({
     setPanel({ ids: [], driveIds: {}, names: {} });
   }, [viewKey]);
 
-  const lbIdx = openPhoto != null ? panel.ids.indexOf(openPhoto) : -1;
   const showLb = openPhoto != null && (view.kind === "cluster" || view.kind === "similar");
-  const lb = showLb ? (() => {
-    const inList = lbIdx >= 0;
-    const lbIds = inList ? panel.ids : [openPhoto as number];
-    const lbPos = inList ? lbIdx : 0;
-    return (
-      <Lightbox
-        ids={lbIds}
-        index={lbPos}
-        driveIds={panel.driveIds}
-        names={panel.names}
-        onIndexChange={(i) => setOpenPhoto(lbIds[i] ?? null)}
-        onOpenPerson={
-          onOpenPerson
-            ? (pid) => {
-                setOpenPhoto(null);
-                onOpenPerson(pid);
-              }
-            : undefined
-        }
-        onOpenSimilar={(pid) => {
-          setOpenPhoto(null);
-          if (onOpenSimilar) onOpenSimilar(pid);
-          else goSimilar(pid, view.kind === "cluster" ? view.cluster : null);
-        }}
-        onClose={() => setOpenPhoto(null)}
-      />
-    );
-  })() : null;
+  const lb = showLb ? (
+    <PhotoViewer
+      open={openPhoto}
+      onOpenChange={setOpenPhoto}
+      ids={panel.ids}
+      driveIds={panel.driveIds}
+      names={panel.names}
+      loadWindow={(id) => getPhoto(id).then((p) => ({ current: p, prev: null, next: null }))}
+      onOpenPerson={onOpenPerson}
+      onOpenSimilar={(pid) => {
+        setOpenPhoto(null);
+        if (onOpenSimilar) onOpenSimilar(pid);
+        else goSimilar(pid, view.kind === "cluster" ? view.cluster : null);
+      }}
+    />
+  ) : null;
+
+  const q = debounced.trim().toLowerCase();
+  const visible = q
+    ? clusters.filter(
+        (c) =>
+          (c.label ?? "").toLowerCase().includes(q) ||
+          c.person_names.some((n) => n.toLowerCase().includes(q))
+      )
+    : clusters;
+  // Progressive render so a few hundred cluster covers don't all mount at once
+  // (large grids thrash: offscreen images evict and reload on scroll). Declared
+  // before the early returns below so the hook runs on every render (hooks must
+  // not be conditional).
+  const { count: visibleCount, sentinelRef } = useIncremental(visible.length);
 
   if (view.kind === "cluster") {
     return (
@@ -247,15 +250,6 @@ export default function SimilarGrid({
       </section>
     );
   }
-
-  const q = debounced.trim().toLowerCase();
-  const visible = q
-    ? clusters.filter(
-        (c) =>
-          (c.label ?? "").toLowerCase().includes(q) ||
-          c.person_names.some((n) => n.toLowerCase().includes(q))
-      )
-    : clusters;
 
   return (
     <section className={SECTION}>
@@ -328,7 +322,7 @@ export default function SimilarGrid({
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-gutter-lg">
-        {visible.map((c) => {
+        {visible.slice(0, visibleCount).map((c) => {
           const label = c.label ?? `Cluster ${c.id}`;
           const unlabeled = !c.label;
           return (
@@ -385,6 +379,9 @@ export default function SimilarGrid({
           );
         })}
       </div>
+      {visibleCount < visible.length && (
+        <div ref={sentinelRef} className="h-4 w-full" aria-hidden="true" />
+      )}
     </section>
   );
 }
@@ -405,6 +402,7 @@ function ClusterPhotos({
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { count: visibleCount, sentinelRef } = useIncremental(photos.length);
 
   useEffect(() => {
     setLoading(true);
@@ -434,7 +432,7 @@ function ClusterPhotos({
       )}
       {loading && <LoadingPill />}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
-        {photos.map((photo) => (
+        {photos.slice(0, visibleCount).map((photo) => (
           <PhotoTile
             key={photo.id}
             testid="cluster-photo"
@@ -444,6 +442,9 @@ function ClusterPhotos({
           />
         ))}
       </div>
+      {visibleCount < photos.length && (
+        <div ref={sentinelRef} className="h-4 w-full" aria-hidden="true" />
+      )}
     </div>
   );
 }

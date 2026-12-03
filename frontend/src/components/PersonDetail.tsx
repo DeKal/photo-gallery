@@ -16,10 +16,10 @@ import {
   type Face,
 } from "../api";
 import ImgWithFallback from "./ImgWithFallback";
-import Lightbox from "./Lightbox";
+import PhotoViewer from "./PhotoViewer";
 import LoadingPill from "./LoadingPill";
-import NotFoundPanel from "./NotFoundPanel";
 import { usePhotoParam } from "../useRouteState";
+import { useIncremental } from "../useIncremental";
 import Icon from "./Icon";
 import { useCan } from "../auth";
 
@@ -82,12 +82,10 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
   const [showAllFaces, setShowAllFaces] = useState(false);
   const [openPhoto, setOpenPhoto] = usePhotoParam();
   const [exporting, setExporting] = useState(false);
-  // Deep link to ?photo that isn't in this person's loaded set (e.g. the photo
-  // is scoped out by album, or the link was shared out of context): once the
-  // person's own photos have loaded and it's still absent, fetch that one photo
-  // so the lightbox opens standalone instead of silently not opening.
-  const [standalone, setStandalone] = useState<Photo | null>(null);
-  const [standaloneError, setStandaloneError] = useState(false);
+  // Render the (potentially huge) photo grid progressively so the DOM stays
+  // small — a 700+ tile grid otherwise thrashes (tiles blank out and reload on
+  // scroll as the browser evicts offscreen images).
+  const { count: visibleCount, sentinelRef } = useIncremental(photos.length);
 
   // Download the person's current cover face crop. Falls back to the best
   // member face if no cover is set yet.
@@ -135,42 +133,6 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
     setFacesLoaded(false);
     setShowAllFaces(false);
   }, [personId, album]);
-
-  // Resolve a deep-linked photo that isn't among this person's photos. Wait for
-  // the person's list to finish loading first (so an in-set photo just opens
-  // from the list); only then fetch the odd one out. Depend on membership (a
-  // boolean), not the `photos` array identity, so a re-render (new array) doesn't
-  // re-run this, reset the error, and flash the not-found panel twice.
-  const openInPhotos = openPhoto != null && photos.some((p) => p.id === openPhoto);
-  useEffect(() => {
-    if (openPhoto == null) {
-      setStandalone(null);
-      setStandaloneError(false);
-      return;
-    }
-    if (loadingPhotos) return;
-    if (openInPhotos) {
-      setStandalone(null);
-      setStandaloneError(false);
-      return;
-    }
-    if (standalone?.id === openPhoto) return;
-    let live = true;
-    setStandaloneError(false);
-    getPhoto(openPhoto)
-      .then((p) => {
-        if (live) setStandalone(p);
-      })
-      .catch(() => {
-        if (live) {
-          setStandalone(null);
-          setStandaloneError(true);
-        }
-      });
-    return () => {
-      live = false;
-    };
-  }, [openPhoto, openInPhotos, loadingPhotos, standalone?.id]);
 
   async function loadFaces() {
     if (facesLoaded || loadingFaces) return;
@@ -444,7 +406,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
               )}
 
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                {photos.map((photo) => (
+                {photos.slice(0, visibleCount).map((photo) => (
                   <div
                     key={photo.id}
                     data-testid="person-photo"
@@ -464,6 +426,11 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                 ))}
               </div>
 
+              {/* Grows the rendered slice as it nears the viewport. */}
+              {visibleCount < photos.length && (
+                <div ref={sentinelRef} className="h-4 w-full" aria-hidden="true" />
+              )}
+
               {photos.length > 0 && (
                 <div className="pt-space-md flex items-center justify-between text-body-sm font-body-sm text-outline border-t border-outline-variant">
                   <span>Showing {photos.length} tagged {photos.length === 1 ? "image" : "images"}</span>
@@ -474,65 +441,16 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
         )}
       </div>
 
-      {openPhoto != null && (() => {
-        const pid = photos.map((p) => p.id);
-        const pos = pid.indexOf(openPhoto);
-        const inList = pos >= 0;
-
-        // Photo not in this person's set: wait for the list, then open the
-        // single fetched photo (spinner meanwhile, error if it doesn't exist).
-        if (!inList) {
-          if (loadingPhotos && standalone?.id !== openPhoto) return null;
-          const ready = standalone?.id === openPhoto;
-          if (!ready) {
-            return (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
-                {standaloneError ? (
-                  <NotFoundPanel actionLabel="Close" onAction={() => setOpenPhoto(null)} />
-                ) : (
-                  <LoadingPill />
-                )}
-              </div>
-            );
-          }
-        }
-
-        const sa = !inList && standalone?.id === openPhoto ? standalone : null;
-        const lbIds = inList ? pid : [openPhoto];
-        const lbIndex = inList ? pos : 0;
-        const lbDriveIds = sa
-          ? { [openPhoto]: sa.drive_file_id ?? null }
-          : Object.fromEntries(photos.map((p) => [p.id, p.drive_file_id ?? null]));
-        const lbNames = sa
-          ? { [openPhoto]: baseName(sa.path) }
-          : Object.fromEntries(photos.map((p) => [p.id, baseName(p.path)]));
-        return (
-          <Lightbox
-            ids={lbIds}
-            index={lbIndex}
-            onIndexChange={(i) => setOpenPhoto(lbIds[i] ?? null)}
-            onClose={() => setOpenPhoto(null)}
-            driveIds={lbDriveIds}
-            names={lbNames}
-            onOpenPerson={
-              onOpenPerson
-                ? (p) => {
-                    setOpenPhoto(null);
-                    onOpenPerson(p);
-                  }
-                : undefined
-            }
-            onOpenSimilar={
-              onOpenSimilar
-                ? (p) => {
-                    setOpenPhoto(null);
-                    onOpenSimilar(p);
-                  }
-                : undefined
-            }
-          />
-        );
-      })()}
+      <PhotoViewer
+        open={openPhoto}
+        onOpenChange={setOpenPhoto}
+        ids={photos.map((p) => p.id)}
+        driveIds={Object.fromEntries(photos.map((p) => [p.id, p.drive_file_id ?? null]))}
+        names={Object.fromEntries(photos.map((p) => [p.id, baseName(p.path)]))}
+        loadWindow={(id) => getPhoto(id).then((p) => ({ current: p, prev: null, next: null }))}
+        onOpenPerson={onOpenPerson}
+        onOpenSimilar={onOpenSimilar}
+      />
     </div>
   );
 }

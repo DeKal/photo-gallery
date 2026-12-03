@@ -139,27 +139,23 @@ export function getMe(): Promise<{ username: string }> {
 
 // ---- Media URL helpers ---------------------------------------------------
 
-export function thumbUrl(photoId: number): string {
-  return `${BASE}/thumb/${photoId}`;
-}
-
 export function faceThumbUrl(faceId: number): string {
   return `${BASE}/face-thumb/${faceId}`;
 }
 
-export function imageUrl(photoId: number): string {
-  return `${BASE}/image/${photoId}`;
-}
-
 // ---- Google Drive media URLs --------------------------------------------
-// Photos ingested from a Drive folder carry a drive_file_id; we display them
-// straight from Drive (and fall back to the local copy if that fails). These
-// are the two content endpoints that actually render inside an <img>: the
-// normal share link (drive.google.com/file/d/ID/view) is an HTML page and will
-// not embed.
+// Photos are displayed straight from Drive: a photo must carry a drive_file_id
+// to render. There is no on-disk thumbnail/original fallback — a photo without
+// a drive_file_id shows the placeholder. These are the two content endpoints
+// that actually render inside an <img>: the normal share link
+// (drive.google.com/file/d/ID/view) is an HTML page and will not embed.
 
+// Grid/thumbnail render. Served straight from lh3 (a cacheable 200 with a
+// 1-day browser cache) rather than drive.google.com/thumbnail, which is a
+// no-store 302 redirect that re-fetches every load and rate-limits (429) under
+// a burst. Same host as driveImageUrl, so views sharing a size share the cache.
 export function driveThumbUrl(fileId: string, size = 500): string {
-  return `https://drive.google.com/thumbnail?id=${fileId}&sz=w${size}`;
+  return `https://lh3.googleusercontent.com/d/${fileId}=w${size}`;
 }
 
 export function driveImageUrl(fileId: string, size = 2000): string {
@@ -172,39 +168,32 @@ export function driveOriginalUrl(fileId: string): string {
   return `https://lh3.googleusercontent.com/d/${fileId}=s0`;
 }
 
-// Candidate sources for ImgWithFallback / the lightbox: Drive first (when the
-// photo has a drive_file_id), local copy as the fallback. Order matters — the
-// first that loads wins, so a Drive hiccup degrades to the local image.
+// Candidate sources for ImgWithFallback / the lightbox. A photo must have a
+// drive_file_id to display: we serve straight from Drive, no on-disk fallback.
+// Without a drive_file_id the list is empty and the placeholder is shown.
 export function thumbSources(
-  photoId: number,
+  _photoId: number,
   driveFileId?: string | null,
   size = 500,
 ): string[] {
-  return driveFileId
-    ? [driveThumbUrl(driveFileId, size), thumbUrl(photoId)]
-    : [thumbUrl(photoId)];
+  return driveFileId ? [driveThumbUrl(driveFileId, size)] : [];
 }
 
 export function imageSources(
-  photoId: number,
+  _photoId: number,
   driveFileId?: string | null,
   size = 2000,
 ): string[] {
-  return driveFileId
-    ? [driveImageUrl(driveFileId, size), imageUrl(photoId)]
-    : [imageUrl(photoId)];
+  return driveFileId ? [driveImageUrl(driveFileId, size)] : [];
 }
 
-// Sources for the Download action: a ~2MB Drive render (w2048) first, then the
-// local stored original as fallback. Larger than the display render but capped
-// so downloads aren't the full ~20MB original.
+// Sources for the Download action: a ~2MB Drive render first. Drive-only, like
+// display — no drive_file_id means nothing to download.
 export function downloadSources(
-  photoId: number,
+  _photoId: number,
   driveFileId?: string | null,
 ): string[] {
-  return driveFileId
-    ? [driveImageUrl(driveFileId, 4096), imageUrl(photoId)]
-    : [imageUrl(photoId)];
+  return driveFileId ? [driveImageUrl(driveFileId, 4096)] : [];
 }
 
 // The Drive/original filename for a photo, derived from its stored path (which
@@ -227,6 +216,7 @@ export async function downloadPhoto(
 ): Promise<void> {
   const filename = name || `photo-${photoId}.jpg`;
   const srcs = downloadSources(photoId, driveFileId);
+  if (srcs.length === 0) return; // No drive_file_id: nothing to download.
   for (const src of srcs) {
     try {
       const res = await fetch(src, { referrerPolicy: "no-referrer" });
@@ -458,9 +448,30 @@ export function getPhotoPersons(photoId: number): Promise<PhotoPerson[]> {
 }
 
 // A single photo's basics (path, drive_file_id) — used to render a deep link to
-// a photo that isn't in the currently loaded page/list.
-export function getPhoto(photoId: number): Promise<Photo> {
-  return request(`/photos/${photoId}`);
+// a photo that isn't in the currently loaded page/list. With `neighbors: true`
+// (plus the same order/filter as getPhotos) the response also carries the
+// photos immediately before/after it, so a standalone deep-linked lightbox gets
+// a small sliding window and prev/next work even when the photo isn't loaded.
+// Either neighbor is null at the edge of the list; both are absent without the
+// flag (a plain detail fetch).
+export interface PhotoDetail extends Photo {
+  prev?: Photo | null;
+  next?: Photo | null;
+}
+export function getPhoto(
+  id: number,
+  opts: { neighbors?: boolean; order?: PhotoOrder; q?: string; album?: number; favorites?: boolean; includeHidden?: boolean; hiddenOnly?: boolean } = {},
+): Promise<PhotoDetail> {
+  const qs = new URLSearchParams();
+  if (opts.neighbors) qs.set("neighbors", "true");
+  if (opts.order) qs.set("order", opts.order);
+  if (opts.q && opts.q.trim()) qs.set("q", opts.q.trim());
+  if (opts.album != null) qs.set("album", String(opts.album));
+  if (opts.favorites) qs.set("favorites", "true");
+  if (opts.includeHidden) qs.set("include_hidden", "true");
+  if (opts.hiddenOnly) qs.set("hidden_only", "true");
+  const s = qs.toString();
+  return request(`/photos/${id}${s ? `?${s}` : ""}`);
 }
 
 // One detected face box in a photo. `bbox` is [x1,y1,x2,y2] in the photo's

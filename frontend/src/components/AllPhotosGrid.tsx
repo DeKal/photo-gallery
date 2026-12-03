@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getPhotos, getPhoto, getAlbums, removePhotosFromAlbum, setAlbumCover, hidePhoto, unhidePhoto, thumbSources, baseName, type Album, type Photo, type PhotoListItem, type PhotoOrder } from "../api";
+import { getPhotos, getPhoto, getAlbums, removePhotosFromAlbum, setAlbumCover, hidePhoto, unhidePhoto, thumbSources, baseName, type Album, type PhotoListItem, type PhotoOrder } from "../api";
 import { usePhotoParam } from "../useRouteState";
 import ImgWithFallback from "./ImgWithFallback";
-import Lightbox from "./Lightbox";
+import PhotoViewer from "./PhotoViewer";
 import LoadingPill from "./LoadingPill";
 import Icon from "./Icon";
-import NotFoundPanel from "./NotFoundPanel";
 import { useCan } from "../auth";
 
 const PAGE = 120;
@@ -195,43 +194,6 @@ export default function AllPhotosGrid({
     for (const p of items) m[p.id] = baseName(p.path);
     return m;
   }, [items]);
-
-  // Deep link to a photo that isn't in the loaded page (e.g. /all?photo=865 for
-  // an older photo): fetch its basics so the lightbox has a drive_file_id and
-  // can serve the Drive image instead of the (prod-404) local fallback. While
-  // the fetch is in flight we show a spinner so a direct visit opens straight
-  // into the single-photo view with no blank frame.
-  const [standalone, setStandalone] = useState<Photo | null>(null);
-  const [standaloneError, setStandaloneError] = useState(false);
-  // Depend on membership (a boolean), not the `ids` array identity: `ids` is a
-  // fresh array whenever the grid re-renders (e.g. a page of thumbs loads in),
-  // and depending on it would re-run this effect, reset the error, and flash the
-  // not-found panel a second time. The boolean only flips when the open photo
-  // actually enters/leaves the loaded list.
-  const openInList = openPhoto != null && ids.includes(openPhoto);
-  useEffect(() => {
-    if (openPhoto == null || openInList) {
-      setStandalone(null);
-      setStandaloneError(false);
-      return;
-    }
-    if (standalone?.id === openPhoto) return;
-    let live = true;
-    setStandaloneError(false);
-    getPhoto(openPhoto)
-      .then((p) => {
-        if (live) setStandalone(p);
-      })
-      .catch(() => {
-        if (live) {
-          setStandalone(null);
-          setStandaloneError(true);
-        }
-      });
-    return () => {
-      live = false;
-    };
-  }, [openPhoto, openInList, standalone?.id]);
 
   return (
     <section className="flex flex-col flex-1">
@@ -480,74 +442,23 @@ export default function AllPhotosGrid({
         {loading && items.length === 0 && <LoadingPill />}
       </div>
 
-      {openPhoto != null && (() => {
-        // Map the ?photo id to a position in the loaded list. If it isn't loaded
-        // (e.g. a deep link to a photo past the first page), open it standalone
-        // so the link still works — just without prev/next across the library.
-        const pos = ids.indexOf(openPhoto);
-        const inList = pos >= 0;
-
-        // Standalone deep link (photo not in the loaded page): wait for its
-        // basics before opening so the viewer shows the Drive image straight
-        // away instead of a blank frame. A direct visit lands here on mount.
-        if (!inList) {
-          const ready = standalone?.id === openPhoto;
-          if (!ready) {
-            return (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
-                {standaloneError ? (
-                  <NotFoundPanel onAction={() => setOpenPhoto(null)} />
-                ) : (
-                  <LoadingPill />
-                )}
-              </div>
-            );
-          }
+      <PhotoViewer
+        open={openPhoto}
+        onOpenChange={setOpenPhoto}
+        ids={ids}
+        driveIds={driveIds}
+        names={names}
+        canLoadMore={hasMore && !loading}
+        onLoadMore={() => loadPage(items.length, order, debounced, false)}
+        loadWindow={(id) =>
+          getPhoto(id, { neighbors: true, order, q: debounced, album: albumId, favorites, hiddenOnly: showHidden })
+            .then((p) => ({ current: p, prev: p.prev ?? null, next: p.next ?? null }))
         }
-
-        const lbIds = inList ? ids : [openPhoto];
-        const lbIndex = inList ? pos : 0;
-        // For a standalone deep link, supply the fetched photo's Drive id + name
-        // so the image resolves from Drive (the loaded-items maps don't have it).
-        const sa = !inList && standalone?.id === openPhoto ? standalone : null;
-        const lbDriveIds = sa ? { [openPhoto]: sa.drive_file_id ?? null } : driveIds;
-        const lbNames = sa ? { [openPhoto]: baseName(sa.path) } : names;
-        return (
-          <Lightbox
-            ids={lbIds}
-            index={lbIndex}
-            onIndexChange={(i) => setOpenPhoto(lbIds[i] ?? null)}
-            onClose={() => setOpenPhoto(null)}
-            driveIds={lbDriveIds}
-            names={lbNames}
-            canLoadMore={inList && hasMore && !loading}
-            onLoadMore={() => loadPage(items.length, order, debounced, false)}
-            canHide={canHide}
-            hiddenView={showHidden}
-            onHidden={(pid) => {
-              setItems((prev) => prev.filter((p) => p.id !== pid));
-              setTotal((t) => Math.max(0, t - 1));
-              setOpenPhoto(null);
-            }}
-            onOpenPerson={
-              onOpenPerson
-                ? (pid) => {
-                    setOpenPhoto(null);
-                    onOpenPerson(pid);
-                  }
-                : undefined
-            }
-            onOpenSimilar={
-              onOpenSimilar
-                ? (pid) => {
-                    setOpenPhoto(null);
-                    onOpenSimilar(pid);
-                  }
-                : undefined
-            }
-          />
-        );
-      })()}
+        canHide={canHide}
+        hiddenView={showHidden}
+        onOpenPerson={onOpenPerson}
+        onOpenSimilar={onOpenSimilar}
+      />
     </section>
   );
 }

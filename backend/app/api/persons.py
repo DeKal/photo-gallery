@@ -294,7 +294,9 @@ def list_person_photos(
 ) -> list[Photo]:
     """Distinct photos that have at least one face assigned to this person.
 
-    When ``album`` is given, restricted to photos that are in the album.
+    When ``album`` is given, restricted to photos that are in the album. Hidden
+    (admin soft-hide) photos never appear here — this view has no hidden filter,
+    and hidden is only ever revealed by the explicit filter in All Photos.
     """
     person = session.get(Person, person_id)
     if person is None:
@@ -304,7 +306,7 @@ def list_person_photos(
         select(Photo)
         .join(Face, Face.photo_id == Photo.id)
         .join(FacePerson, FacePerson.face_id == Face.id)
-        .where(FacePerson.person_id == person_id)
+        .where(FacePerson.person_id == person_id, Photo.hidden.is_(False))
     )
     if album is not None:
         stmt = stmt.join(

@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-// How many times to retry the whole source list after every candidate has
-// failed, before giving up and showing the placeholder.
-const MAX_RETRIES = 4;
-
 interface Props {
   // Candidate URLs tried in order; the first that loads wins. On error the
-  // next is tried, and when all fail the placeholder is shown instead. This
-  // makes a failed/reset image (e.g. a dropped connection under a burst of
-  // concurrent requests) degrade gracefully instead of showing a broken icon.
+  // next is tried, and when all fail we keep retrying the list (with backoff)
+  // rather than giving up — a Drive thumbnail that 429s under a burst recovers
+  // a moment later, so persistent retry fills the tile in instead of leaving a
+  // permanent placeholder. The placeholder shows only until the first paint.
   sources: string[];
   alt: string;
   className?: string;
@@ -25,25 +22,34 @@ export default function ImgWithFallback({
 }: Props) {
   const [idx, setIdx] = useState(0);
   // Retry cycle count. Google Drive rate-limits (HTTP 429) image loads under a
-  // burst, which surfaces as onError. Rather than fall straight to the
-  // placeholder, back off and retry the whole candidate list a few times — the
-  // 429 clears within a second or two, so the image eventually appears.
+  // burst, which surfaces as onError. We back off and retry the whole candidate
+  // list — indefinitely (capped delay) for Drive URLs — so the image appears as
+  // soon as Drive lets it through, instead of sticking on the placeholder.
   const [retry, setRetry] = useState(0);
-  const [dead, setDead] = useState(false);
   // Whether the current <img> has painted. Until then we keep the placeholder
   // over it and the image transparent, so a slow Drive load shows a neutral
   // tile instead of the browser's broken-image glyph + alt (the full path).
   const [loaded, setLoaded] = useState(false);
   const timer = useRef<number | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   // Reset when the candidate list changes (new photo rendered into this slot).
   const key = sources.join("|");
   useEffect(() => {
     setIdx(0);
     setRetry(0);
-    setDead(false);
     setLoaded(false);
   }, [key]);
+
+  // Catch images that were already in the browser's memory cache: Chrome can
+  // complete such a load *synchronously*, before React attaches onLoad, so the
+  // event never fires and the tile would stay hidden (opacity 0) behind the
+  // placeholder. After each commit, if the <img> is already complete with real
+  // pixels, mark it loaded ourselves.
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) setLoaded(true);
+  });
 
   // Drop any pending retry timer on unmount.
   useEffect(
@@ -53,7 +59,7 @@ export default function ImgWithFallback({
     [],
   );
 
-  if (sources.length === 0 || dead) {
+  if (sources.length === 0) {
     return <>{placeholder}</>;
   }
 
@@ -63,28 +69,20 @@ export default function ImgWithFallback({
   const src =
     retry > 0 ? `${base}${base.includes("?") ? "&" : "?"}retry=${retry}` : base;
 
-  // The backoff-retry only makes sense for Google Drive URLs, which 429 under a
-  // burst and recover a second later. A failing same-origin /api URL is a hard
-  // 404 (missing/hidden) that will never succeed, so retrying it just spins —
-  // go straight to the placeholder instead.
-  const hasDriveSource = sources.some((s) => /googleusercontent\.com|drive\.google\.com/.test(s));
-
   const onError = () => {
     setLoaded(false);
     if (idx < sources.length - 1) {
-      setIdx((i) => i + 1); // try the next candidate (e.g. local/thumb fallback)
+      setIdx((i) => i + 1); // try the next candidate
       return;
     }
-    if (hasDriveSource && retry < MAX_RETRIES) {
-      // Exponential backoff with jitter: 0.5s, 1s, 2s, 4s (+ up to 0.4s).
-      const delay = Math.min(8000, 500 * 2 ** retry) + Math.random() * 400;
-      timer.current = window.setTimeout(() => {
-        setRetry((r) => r + 1);
-        setIdx(0);
-      }, delay);
-    } else {
-      setDead(true);
-    }
+    // All candidates failed this cycle. Back off and retry the whole list:
+    // exponential up to 8s, then steady — never permanently give up, so a
+    // throttled Drive thumbnail eventually loads once the 429 clears.
+    const delay = Math.min(8000, 500 * 2 ** Math.min(retry, 4)) + Math.random() * 400;
+    timer.current = window.setTimeout(() => {
+      setRetry((r) => r + 1);
+      setIdx(0);
+    }, delay);
   };
 
   return (
@@ -97,6 +95,7 @@ export default function ImgWithFallback({
         className={className}
         src={src}
         alt={alt}
+        ref={imgRef}
         loading="lazy"
         referrerPolicy="no-referrer"
         onLoad={() => setLoaded(true)}

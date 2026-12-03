@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { getPersons, getAlbums, mergePersons, hidePerson, unhidePerson, faceThumbUrl, thumbUrl, type Album, type Person } from "../api";
+import { getPersons, getAlbums, mergePersons, hidePerson, unhidePerson, faceThumbUrl, type Album, type Person } from "../api";
 import ImgWithFallback from "./ImgWithFallback";
 import PersonDetail from "./PersonDetail";
 import LoadingPill from "./LoadingPill";
@@ -443,13 +443,10 @@ export default function PeopleGrid({
 
                 {/* Image (4:5) */}
                 <div className={`aspect-[4/5] w-full overflow-hidden bg-surface-container ${p.hidden ? "grayscale" : ""}`}>
-                  {p.cover_face_id != null || p.cover_photo_id != null ? (
+                  {p.cover_face_id != null ? (
                     <ImgWithFallback
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      sources={[
-                        p.cover_face_id != null ? faceThumbUrl(p.cover_face_id) : null,
-                        p.cover_photo_id != null ? thumbUrl(p.cover_photo_id) : null,
-                      ].filter((s): s is string => s != null)}
+                      sources={[faceThumbUrl(p.cover_face_id)]}
                       alt={p.name ?? "Unnamed"}
                       placeholder={personPlaceholder}
                     />

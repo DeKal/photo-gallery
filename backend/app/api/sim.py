@@ -113,7 +113,8 @@ def list_sim_cluster_photos(
 ) -> list[Photo]:
     """Photos belonging to a similarity cluster, or 404 if it does not exist.
 
-    When ``album`` is given, restricted to photos that are in the album.
+    When ``album`` is given, restricted to photos that are in the album. Hidden
+    (admin soft-hide) photos never appear here (no hidden filter in this view).
     """
     if session.get(SimCluster, cluster_id) is None:
         raise HTTPException(status_code=404, detail="sim cluster not found")
@@ -121,7 +122,7 @@ def list_sim_cluster_photos(
     stmt = (
         select(Photo)
         .join(PhotoSimCluster, PhotoSimCluster.photo_id == Photo.id)
-        .where(PhotoSimCluster.sim_cluster_id == cluster_id)
+        .where(PhotoSimCluster.sim_cluster_id == cluster_id, Photo.hidden.is_(False))
     )
     if album is not None:
         stmt = stmt.join(
@@ -148,6 +149,7 @@ def similar_photos(
     Excludes the query photo itself. 404 if the photo or its embedding is
     missing. Distance is the cosine distance (smaller = more similar). When
     ``album`` is given, only photos in that album are considered neighbours.
+    Hidden (admin soft-hide) photos never appear as neighbours.
     """
     if session.get(Photo, photo_id) is None:
         raise HTTPException(status_code=404, detail="photo not found")
@@ -168,7 +170,7 @@ def similar_photos(
             Photo.drive_file_id,
         )
         .join(Photo, Photo.id == ImageEmbedding.photo_id)
-        .where(ImageEmbedding.photo_id != photo_id)
+        .where(ImageEmbedding.photo_id != photo_id, Photo.hidden.is_(False))
     )
     if album is not None:
         stmt = stmt.join(

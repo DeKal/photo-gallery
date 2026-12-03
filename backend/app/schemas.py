@@ -78,6 +78,13 @@ class PhotoOut(BaseModel):
     hidden: bool = False
 
 
+class PhotoDetailOut(PhotoOut):
+    """A single photo plus (optionally) its neighbors in a filtered listing."""
+
+    prev: Optional[PhotoOut] = None
+    next: Optional[PhotoOut] = None
+
+
 class PhotoPerson(BaseModel):
     """A person present in a photo, for cross-check tags that link out."""
 

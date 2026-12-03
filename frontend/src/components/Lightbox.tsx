@@ -42,11 +42,10 @@ interface Props {
   canLoadMore?: boolean;
   onLoadMore?: () => void;
   // Admin soft-hide. `canHide` shows the control; `hiddenView` means the host
-  // is the Hidden review view (so the action unhides); `onHidden` fires after a
-  // successful hide/unhide so the host can drop the photo and close.
+  // is the Hidden review view (so the action unhides). The toggle flips in place
+  // and stays on the photo; the host grid reconciles on its next load.
   canHide?: boolean;
   hiddenView?: boolean;
-  onHidden?: (id: number) => void;
 }
 
 // Retry cycles for the full image after all candidates fail (Drive 429s).
@@ -192,9 +191,9 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
   }, [id, hiddenView]);
 
   // Toggle the current photo's hidden state in place — flip optimistically, call
-  // the API, and stay on the photo. Deliberately does NOT call onHidden: that
-  // drops the photo from the host grid and closes the viewer, which is the
-  // jump-away we're fixing. The grid reconciles on its next load.
+  // the API, and stay on the photo. Deliberately does NOT drop the photo from
+  // the host grid and close the viewer, which is the jump-away we're fixing. The
+  // grid reconciles on its next load.
   const toggleHide = async () => {
     const next = !hidden;
     setHidden(next);

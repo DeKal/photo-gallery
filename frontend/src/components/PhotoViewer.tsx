@@ -1,0 +1,147 @@
+import { useEffect, useState } from "react";
+import { baseName, type Photo } from "../api";
+import Lightbox from "./Lightbox";
+import NotFoundPanel from "./NotFoundPanel";
+import LoadingPill from "./LoadingPill";
+
+interface Props {
+  // The photo id currently open (from ?photo), or null when the viewer is shut.
+  open: number | null;
+  onOpenChange: (id: number | null) => void;
+  // The host's loaded list: ids + per-id Drive file ids + per-id filenames.
+  ids: number[];
+  driveIds: Record<number, string | null>;
+  names: Record<number, string>;
+  // Fetch a standalone (deep-linked) photo plus its prev/next window, for when
+  // `open` isn't in `ids`. The host decides whether prev/next are populated.
+  loadWindow: (id: number) => Promise<{ current: Photo; prev: Photo | null; next: Photo | null }>;
+  // In-list paging past the last loaded image (host fetches the next page).
+  canLoadMore?: boolean;
+  onLoadMore?: () => void;
+  onOpenPerson?: (id: number) => void;
+  onOpenSimilar?: (id: number) => void;
+  canHide?: boolean;
+  hiddenView?: boolean;
+}
+
+// Shared wrapper around the dumb <Lightbox>. Owns the in-list vs standalone
+// (deep-link) decision so All Photos, People and Similar don't each re-implement
+// it: when `open` is one of the host's loaded `ids`, the host list drives paging;
+// otherwise it fetches a small [prev, current, next] window via `loadWindow` and
+// feeds that to the lightbox instead.
+export default function PhotoViewer({
+  open,
+  onOpenChange,
+  ids,
+  driveIds,
+  names,
+  loadWindow,
+  canLoadMore,
+  onLoadMore,
+  onOpenPerson,
+  onOpenSimilar,
+  canHide,
+  hiddenView,
+}: Props) {
+  // The resolved standalone window + any fetch error. Only used in CASE 2.
+  const [win, setWin] = useState<{ current: Photo; prev: Photo | null; next: Photo | null } | null>(null);
+  const [err, setErr] = useState<unknown>(null);
+
+  const inList = open != null && ids.includes(open);
+
+  // Resolve a standalone deep link. Key on `open` ONLY (plus the `live` flag) —
+  // depending on the resolved window/error would let setWin re-run this effect,
+  // whose cleanup flips `live` false, and a window resolving after that would be
+  // dropped (the known race). Reset state at the top so a new `open` starts
+  // clean. Harmless no-op while in-list (nothing reads win/err then).
+  useEffect(() => {
+    if (open == null || inList) return;
+    let live = true;
+    setWin(null);
+    setErr(null);
+    loadWindow(open)
+      .then((w) => {
+        if (live) setWin(w);
+      })
+      .catch((e) => {
+        if (live) setErr(e);
+      });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  if (open == null) return null;
+
+  // Shared across both cases — the lightbox id list the handlers close over is
+  // passed in, so stepping to a neighbor writes the right id back to the host.
+  const makeHandlers = (lbIds: number[]) => ({
+    onIndexChange: (i: number) => onOpenChange(lbIds[i] ?? null),
+    onClose: () => onOpenChange(null),
+    onOpenPerson: onOpenPerson
+      ? (pid: number) => {
+          onOpenChange(null);
+          onOpenPerson(pid);
+        }
+      : undefined,
+    onOpenSimilar: onOpenSimilar
+      ? (pid: number) => {
+          onOpenChange(null);
+          onOpenSimilar(pid);
+        }
+      : undefined,
+  });
+
+  // CASE 1: the open photo is in the host's loaded list — the host list drives
+  // ids + paging (including "load the next page" at the end).
+  if (inList) {
+    return (
+      <Lightbox
+        ids={ids}
+        index={ids.indexOf(open)}
+        driveIds={driveIds}
+        names={names}
+        canLoadMore={canLoadMore}
+        onLoadMore={onLoadMore}
+        canHide={canHide}
+        hiddenView={hiddenView}
+        {...makeHandlers(ids)}
+      />
+    );
+  }
+
+  // CASE 2: standalone deep link. While the window is resolving show a spinner;
+  // on ANY error show the not-found panel (the photo can't be displayed).
+  if (!win) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
+        {err ? (
+          <NotFoundPanel actionLabel="Close" onAction={() => onOpenChange(null)} />
+        ) : (
+          <LoadingPill />
+        )}
+      </div>
+    );
+  }
+
+  // Window ready: build a small [prev, current, next] window for the lightbox.
+  // Stepping to a neighbor calls onOpenChange(neighborId); that id isn't in the
+  // host `ids`, so the effect re-runs on the new `open` and re-centres the window.
+  const w = [win.prev, win.current, win.next].filter(Boolean) as Photo[];
+  const lbIds = w.map((p) => p.id);
+  const lbIndex = Math.max(0, lbIds.indexOf(open));
+  const lbDriveIds = Object.fromEntries(w.map((p) => [p.id, p.drive_file_id ?? null]));
+  const lbNames = Object.fromEntries(w.map((p) => [p.id, baseName(p.path)]));
+  return (
+    <Lightbox
+      ids={lbIds}
+      index={lbIndex}
+      driveIds={lbDriveIds}
+      names={lbNames}
+      canHide={canHide}
+      hiddenView={hiddenView}
+      {...makeHandlers(lbIds)}
+    />
+  );
+}
