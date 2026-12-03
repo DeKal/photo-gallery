@@ -399,29 +399,6 @@ export default function AllPhotosGrid({
                     </button>
                   )}
                   <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-surface-dim/95 via-surface-dim/60 to-transparent opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity flex flex-col gap-1.5">
-                    {p.persons.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {p.persons.slice(0, 3).map((pp) => (
-                          <button
-                            key={pp.id}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenPerson?.(pp.id);
-                            }}
-                            title={`Open ${pp.name ?? `Person ${pp.id}`}`}
-                            className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-indigo-500/90 hover:bg-indigo-400 text-white text-[11px] font-medium shadow-sm transition-colors max-w-full"
-                          >
-                            <Icon name={pp.name ? "person" : "person_outline"} className="text-[12px] shrink-0" />
-                            <span className="truncate">{pp.name ?? `Person ${pp.id}`}</span>
-                          </button>
-                        ))}
-                        {p.persons.length > 3 && (
-                          <span className="flex items-center px-1.5 py-0.5 rounded-full bg-black/50 text-white text-[11px] font-medium">
-                            +{p.persons.length - 3}
-                          </span>
-                        )}
-                      </div>
-                    )}
                     <div className="flex items-center justify-between text-[14px] font-mono text-on-surface">
                       <span className="truncate">{basename(p.path)}</span>
                       {p.width && p.height && <span className="text-primary font-sans shrink-0 ml-1">{p.width}×{p.height}</span>}
