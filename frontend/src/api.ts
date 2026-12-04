@@ -193,24 +193,60 @@ export function baseName(path?: string | null): string {
   return path.split(/[\\/]/).pop() || "";
 }
 
-// Download the full-resolution photo to the user's disk. The original lives on
-// Google Drive, whose lh3 host sends no CORS headers — a direct browser fetch
-// of it is blocked, so we route through our own origin: `/api/photos/{id}/
-// download` proxies the Drive bytes with Content-Disposition: attachment. A
-// plain anchor click to that same-origin attachment URL saves the file on every
-// platform (iOS Safari, Android, and in-app webviews like Messenger), where a
-// cross-origin fetch+blob or `window.open` only managed to *view* the image.
-export function downloadPhoto(
+// Download the full-resolution photo. The original lives on Google Drive, whose
+// lh3 host sends no CORS headers, so everything goes through our own origin:
+// `/api/photos/{id}/download` proxies the Drive bytes with Content-Disposition:
+// attachment.
+//
+// On iOS the plain attachment download only lands in Files (Downloads), never
+// the Camera Roll — the web has no direct Photos write. The closest we can do is
+// the Web Share API: fetch the image (same-origin, so no CORS), wrap it in a
+// File, and call `navigator.share({ files })`. iOS shows the share sheet with a
+// "Save Image" action that saves straight to Photos. Everywhere else (desktop,
+// browsers without file share) we fall back to a same-origin anchor download.
+export async function downloadPhoto(
   photoId: number,
   driveFileId?: string | null,
-  _name?: string | null,
-): void {
+  name?: string | null,
+): Promise<void> {
   if (!driveFileId) return; // No drive_file_id: nothing to download.
+  const url = `${BASE}/photos/${photoId}/download`;
+  const filename = name || `photo-${photoId}.jpg`;
+
+  // Prefer the native share sheet when it can share files (iOS Safari): it's the
+  // only route to "Save Image" -> Photos. Requires a user gesture, which the
+  // Download button click provides.
+  const nav = navigator as Navigator & {
+    canShare?: (data?: { files?: File[] }) => boolean;
+  };
+  if (typeof nav.share === "function") {
+    try {
+      const res = await fetch(url, { referrerPolicy: "no-referrer" });
+      if (res.ok) {
+        const blob = await res.blob();
+        const file = new File([blob], filename, {
+          type: blob.type || "image/jpeg",
+        });
+        if (!nav.canShare || nav.canShare({ files: [file] })) {
+          await nav.share({ files: [file] });
+          return;
+        }
+      }
+    } catch (e) {
+      // User dismissed the share sheet: respect that, don't also download.
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      // Anything else (share unavailable here, lost user activation, fetch
+      // error): fall through to the plain attachment download below.
+    }
+  }
+
+  // Fallback: same-origin attachment download. On iOS this saves to Files; on
+  // desktop/Android it saves to disk / Downloads.
   const a = document.createElement("a");
-  a.href = `${BASE}/photos/${photoId}/download`;
+  a.href = url;
   a.rel = "noreferrer";
   // Hint for the save name; the server's Content-Disposition is authoritative.
-  a.download = _name || `photo-${photoId}.jpg`;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
