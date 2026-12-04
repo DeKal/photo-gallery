@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { getPhotos, getPhoto, getAlbums, removePhotosFromAlbum, setAlbumCover, hidePhoto, unhidePhoto, thumbSources, baseName, type Album, type PhotoListItem, type PhotoOrder } from "../api";
+import { getPhotos, getPhoto, getAlbums, setAlbumCover, hidePhoto, unhidePhoto, thumbSources, baseName, type Album, type PhotoListItem, type PhotoOrder } from "../api";
 import { usePagedList } from "../usePagedList";
 import { usePhotoParam } from "../useRouteState";
 import ImgWithFallback from "./ImgWithFallback";
@@ -54,7 +54,6 @@ export default function AllPhotosGrid({
   embedded?: boolean;
 }) {
   const canSetCover = useCan("albumCover");
-  const canRemovePhoto = useCan("albumRemovePhoto");
   const canHide = useCan("photoHide");
   const canShowHidden = useCan("photoShowHidden");
   const [order, setOrder] = useState<PhotoOrder>("newest");
@@ -96,17 +95,6 @@ export default function AllPhotosGrid({
       .then(setAlbums)
       .catch(() => setAlbums([]));
   }, [album]);
-
-  const removeFromAlbum = async (photoId: number) => {
-    if (albumId == null) return;
-    try {
-      await removePhotosFromAlbum(albumId, [photoId]);
-      setItems((prev) => prev.filter((p) => p.id !== photoId));
-      setTotal((t) => Math.max(0, t - 1));
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : String(e));
-    }
-  };
 
   // Admin hide/unhide. The current view lists either non-hidden (normal) or
   // hidden-only photos, so the action always moves a tile out of this view —
@@ -333,37 +321,21 @@ export default function AllPhotosGrid({
                     placeholder={photoPlaceholder}
                   />
                   <FavoriteStar show={p.favorite} />
-                  {album && (canSetCover || canRemovePhoto) && (
-                    <>
-                      {canSetCover && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void setCover(p.id);
-                        }}
-                        title={coverId === p.id ? "Album cover" : "Set as album cover"}
-                        className={`absolute top-1.5 ${p.favorite ? "left-10" : "left-1.5"} w-7 h-7 rounded-full flex items-center justify-center transition-all z-10 ${
-                          coverId === p.id
-                            ? "bg-primary text-on-primary opacity-100"
-                            : "bg-black/60 hover:bg-primary hover:text-on-primary text-white opacity-0 group-hover:opacity-100"
-                        }`}
-                      >
-                        <Icon name={coverId === p.id ? "check" : "wallpaper"} className="text-base" />
-                      </button>
-                      )}
-                      {canRemovePhoto && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void removeFromAlbum(p.id);
-                        }}
-                        title="Remove from album"
-                        className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/60 hover:bg-error text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all z-10"
-                      >
-                        <Icon name="close" className="text-base" />
-                      </button>
-                      )}
-                    </>
+                  {album && canSetCover && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void setCover(p.id);
+                      }}
+                      title={coverId === p.id ? "Album cover" : "Set as album cover"}
+                      className={`absolute top-1.5 ${p.favorite ? "left-10" : "left-1.5"} w-7 h-7 rounded-full flex items-center justify-center transition-all z-10 ${
+                        coverId === p.id
+                          ? "bg-primary text-on-primary opacity-100"
+                          : "bg-black/60 hover:bg-primary hover:text-on-primary text-white opacity-0 group-hover:opacity-100"
+                      }`}
+                    >
+                      <Icon name={coverId === p.id ? "check" : "wallpaper"} className="text-base" />
+                    </button>
                   )}
                   {canHide && (
                     <button
@@ -373,7 +345,7 @@ export default function AllPhotosGrid({
                         void toggleHidden(p.id);
                       }}
                       title={showHidden ? "Unhide photo" : "Hide photo"}
-                      className={`absolute top-1.5 ${album && canRemovePhoto ? "right-10" : "right-1.5"} w-7 h-7 rounded-full bg-black/60 hover:bg-indigo-500 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all z-10`}
+                      className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/60 hover:bg-indigo-500 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all z-10"
                     >
                       <Icon name={showHidden ? "visibility" : "visibility_off"} className="text-base" />
                     </button>
