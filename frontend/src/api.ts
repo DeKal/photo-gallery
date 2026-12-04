@@ -185,15 +185,6 @@ export function imageSources(
   return driveFileId ? [driveImageUrl(driveFileId, size)] : [];
 }
 
-// Sources for the Download action: a ~2MB Drive render first. Drive-only, like
-// display — no drive_file_id means nothing to download.
-export function downloadSources(
-  _photoId: number,
-  driveFileId?: string | null,
-): string[] {
-  return driveFileId ? [driveImageUrl(driveFileId, 4096)] : [];
-}
-
 // The Drive/original filename for a photo, derived from its stored path (which
 // every listing already returns) — so downloads save under the real name
 // without an extra request.
@@ -202,38 +193,27 @@ export function baseName(path?: string | null): string {
   return path.split(/[\\/]/).pop() || "";
 }
 
-// Download the full-resolution photo to the user's disk. Tries each candidate
-// source in turn, fetching the bytes and saving them via a temporary <a>. Drive
-// (lh3.googleusercontent.com) may block cross-origin fetches with CORS; if every
-// source fails we open the first URL in a new tab so the user can save it
-// manually. `name` (the original Drive filename) is used as the saved filename.
-export async function downloadPhoto(
+// Download the full-resolution photo to the user's disk. The original lives on
+// Google Drive, whose lh3 host sends no CORS headers — a direct browser fetch
+// of it is blocked, so we route through our own origin: `/api/photos/{id}/
+// download` proxies the Drive bytes with Content-Disposition: attachment. A
+// plain anchor click to that same-origin attachment URL saves the file on every
+// platform (iOS Safari, Android, and in-app webviews like Messenger), where a
+// cross-origin fetch+blob or `window.open` only managed to *view* the image.
+export function downloadPhoto(
   photoId: number,
   driveFileId?: string | null,
-  name?: string | null,
-): Promise<void> {
-  const filename = name || `photo-${photoId}.jpg`;
-  const srcs = downloadSources(photoId, driveFileId);
-  if (srcs.length === 0) return; // No drive_file_id: nothing to download.
-  for (const src of srcs) {
-    try {
-      const res = await fetch(src, { referrerPolicy: "no-referrer" });
-      if (!res.ok) continue;
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      return;
-    } catch {
-      // Try the next source.
-    }
-  }
-  window.open(srcs[0], "_blank", "noopener");
+  _name?: string | null,
+): void {
+  if (!driveFileId) return; // No drive_file_id: nothing to download.
+  const a = document.createElement("a");
+  a.href = `${BASE}/photos/${photoId}/download`;
+  a.rel = "noreferrer";
+  // Hint for the save name; the server's Content-Disposition is authoritative.
+  a.download = _name || `photo-${photoId}.jpg`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 // ---- Scan ----------------------------------------------------------------

@@ -7,6 +7,9 @@ bytes (face crops, and any photo that still has ``thumb_data``).
 
 from __future__ import annotations
 
+import urllib.request
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -79,3 +82,60 @@ def get_face_thumb(
     if data is not None:
         return Response(content=bytes(data), media_type="image/jpeg", headers=_CACHE)
     raise HTTPException(status_code=404, detail="face thumbnail not found")
+
+
+# The original lives on Google Drive; lh3 serves the bytes but sends no CORS
+# headers, so a browser `fetch()` of it from our origin is blocked. The client
+# then can only open the image in a tab (iOS Safari) or silently fail (in-app
+# webviews like Messenger) — never a real "save". Proxying the bytes through our
+# own origin with Content-Disposition: attachment makes Download work everywhere.
+_DL_UA = "Mozilla/5.0 (compatible; PhotoCluster/1.0)"
+
+
+@router.get("/photos/{photo_id}/download")
+def download_photo(
+    photo_id: int,
+    session: Session = Depends(get_session),
+    viewer: str | None = Depends(optional_admin),
+) -> Response:
+    """Stream a photo's Drive original back as a file attachment, else 404.
+
+    Fetches the full-resolution original from Drive server-side (no CORS limit
+    there) and returns it with a ``Content-Disposition: attachment`` header so
+    the browser saves it under the original filename instead of navigating to
+    it. A hidden photo is admin-only (404 otherwise), matching the thumb routes.
+    """
+    photo = session.get(Photo, photo_id)
+    blocked = _hidden_blocked(photo, viewer)
+    drive_id = photo.drive_file_id if photo is not None else None
+    path = photo.path if photo is not None else None
+    session.close()  # Release the pooled connection before the Drive fetch.
+
+    if photo is None or blocked:
+        raise HTTPException(status_code=404, detail="photo not found")
+    if not drive_id:
+        raise HTTPException(status_code=404, detail="no original available")
+
+    # `=s0` asks Drive for the image at its original dimensions.
+    url = f"https://lh3.googleusercontent.com/d/{drive_id}=s0"
+    req = urllib.request.Request(url, headers={"User-Agent": _DL_UA})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = resp.read()
+            ctype = resp.headers.get("Content-Type") or "image/jpeg"
+    except Exception as exc:  # noqa: BLE001 - surface any fetch failure as 502
+        raise HTTPException(status_code=502, detail="could not fetch original") from exc
+
+    filename = (path or "").replace("\\", "/").split("/")[-1] or f"photo-{photo_id}.jpg"
+    # RFC 5987: an ASCII-only fallback plus a UTF-8 encoded name for unicode
+    # filenames (e.g. Vietnamese), so the saved name survives non-ASCII paths.
+    ascii_name = filename.encode("ascii", "ignore").decode() or f"photo-{photo_id}.jpg"
+    disposition = (
+        f'attachment; filename="{ascii_name}"; '
+        f"filename*=UTF-8''{quote(filename)}"
+    )
+    return Response(
+        content=data,
+        media_type=ctype,
+        headers={"Content-Disposition": disposition},
+    )
