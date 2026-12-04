@@ -116,10 +116,9 @@ def download_photo(
     if not drive_id:
         raise HTTPException(status_code=404, detail="no original available")
 
-    # `=w4096` caps the long edge at 4096px: lh3 only ever downscales, so photos
-    # smaller than that come through at native size while very large originals
-    # (phone HEIC/JPEG) are bounded so the download isn't huge/slow.
-    url = f"https://lh3.googleusercontent.com/d/{drive_id}=w4096"
+    # `=s0` asks Drive for the image at its original dimensions (no downscale),
+    # so Download always saves the full-resolution picture.
+    url = f"https://lh3.googleusercontent.com/d/{drive_id}=s0"
     req = urllib.request.Request(url, headers={"User-Agent": _DL_UA})
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
