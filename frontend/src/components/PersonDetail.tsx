@@ -16,6 +16,7 @@ import {
   type Face,
 } from "../api";
 import ImgWithFallback from "./ImgWithFallback";
+import FavoriteStar from "./FavoriteStar";
 import PhotoViewer from "./PhotoViewer";
 import LoadingPill from "./LoadingPill";
 import { usePhotoParam } from "../useRouteState";
@@ -418,6 +419,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
                       alt={photo.path}
                       placeholder={photoPlaceholder}
                     />
+                    <FavoriteStar show={photo.favorite} />
                     <div className="absolute inset-0 bg-gradient-to-t from-surface-container-lowest/90 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-2.5">
                       <p className="text-[12px] font-mono font-medium text-white truncate">{basename(photo.path)}</p>
                     </div>

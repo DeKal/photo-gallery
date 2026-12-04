@@ -18,6 +18,7 @@ import { useIncremental } from "../useIncremental";
 import { usePagedList } from "../usePagedList";
 import { useCan } from "../auth";
 import ImgWithFallback from "./ImgWithFallback";
+import FavoriteStar from "./FavoriteStar";
 import PhotoViewer from "./PhotoViewer";
 import LoadingPill from "./LoadingPill";
 import Icon from "./Icon";
@@ -59,12 +60,14 @@ function PhotoTile({
   onClick,
   testid,
   distance,
+  favorite,
 }: {
   sources: string[];
   alt: string;
   onClick: () => void;
   testid?: string;
   distance?: number;
+  favorite?: boolean | null;
 }) {
   return (
     <div
@@ -80,6 +83,7 @@ function PhotoTile({
           placeholder={photoPlaceholder}
         />
       </div>
+      <FavoriteStar show={favorite} />
       {distance != null && (
         <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-sm text-tertiary text-label-sm font-label-sm">
           {distance.toFixed(3)}
@@ -456,6 +460,7 @@ function ClusterPhotos({
             testid="cluster-photo"
             sources={thumbSources(photo.id, photo.drive_file_id)}
             alt={photo.path}
+            favorite={photo.favorite}
             onClick={() => onPick(photo.id)}
           />
         ))}

@@ -3,6 +3,7 @@ import { getPhotos, getPhoto, getAlbums, removePhotosFromAlbum, setAlbumCover, h
 import { usePagedList } from "../usePagedList";
 import { usePhotoParam } from "../useRouteState";
 import ImgWithFallback from "./ImgWithFallback";
+import FavoriteStar from "./FavoriteStar";
 import PhotoViewer from "./PhotoViewer";
 import LoadingPill from "./LoadingPill";
 import Icon from "./Icon";
@@ -331,6 +332,7 @@ export default function AllPhotosGrid({
                     alt={p.path}
                     placeholder={photoPlaceholder}
                   />
+                  <FavoriteStar show={p.favorite} />
                   {album && (canSetCover || canRemovePhoto) && (
                     <>
                       {canSetCover && (
