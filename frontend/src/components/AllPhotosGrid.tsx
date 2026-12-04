@@ -342,7 +342,7 @@ export default function AllPhotosGrid({
                           void setCover(p.id);
                         }}
                         title={coverId === p.id ? "Album cover" : "Set as album cover"}
-                        className={`absolute top-1.5 left-1.5 w-7 h-7 rounded-full flex items-center justify-center transition-all z-10 ${
+                        className={`absolute top-1.5 ${p.favorite ? "left-10" : "left-1.5"} w-7 h-7 rounded-full flex items-center justify-center transition-all z-10 ${
                           coverId === p.id
                             ? "bg-primary text-on-primary opacity-100"
                             : "bg-black/60 hover:bg-primary hover:text-on-primary text-white opacity-0 group-hover:opacity-100"
