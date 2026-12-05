@@ -437,7 +437,7 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
             void toggleFavorite();
           }}
           title={favorite ? "Starred (S)" : "Star photo (S)"}
-          className={`h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full backdrop-blur-md border font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2 ${
+          className={`h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full backdrop-blur-md border font-label-md text-label-md active:scale-[0.98] transition-transform flex items-center gap-2 ${
             favorite
               ? "bg-amber-400/15 border-amber-400/40 text-amber-400 hover:text-amber-300"
               : "bg-[#171922]/80 border-white/10 text-on-surface hover:text-white hover:border-white/30"
@@ -456,7 +456,7 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
             void toggleHide();
           }}
           title={hidden ? "Unhide photo (H)" : "Hide photo (H)"}
-          className={`h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full backdrop-blur-md border font-label-md text-label-md active:scale-[0.98] transition-all flex items-center gap-2 ${
+          className={`h-10 w-10 justify-center px-0 sm:w-auto sm:px-space-md sm:justify-start rounded-full backdrop-blur-md border font-label-md text-label-md active:scale-[0.98] transition-transform flex items-center gap-2 ${
             hidden
               ? "bg-indigo-500/15 border-indigo-400/40 text-indigo-300 hover:text-indigo-200"
               : "bg-[#171922]/80 border-white/10 text-on-surface hover:text-white hover:border-white/30"
