@@ -314,7 +314,7 @@ export default function AllPhotosGrid({
                   className="relative group aspect-square rounded-2xl overflow-hidden bg-surface-container border border-outline-variant/40 hover:border-outline cursor-pointer transition-all duration-200"
                 >
                   <ImgWithFallback
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    className={`w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ${p.hidden ? "grayscale opacity-50" : ""}`}
                     sources={thumbSources(p.id, p.drive_file_id)}
                     alt={p.path}
                     placeholder={photoPlaceholder}
@@ -344,7 +344,7 @@ export default function AllPhotosGrid({
                         void toggleHidden(p);
                       }}
                       title={p.hidden ? "Unhide photo" : "Hide photo"}
-                      className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/60 hover:bg-indigo-500 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all z-10"
+                      className={`absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/60 hover:bg-indigo-500 text-white flex items-center justify-center transition-all z-10 ${p.hidden ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
                     >
                       <Icon name={p.hidden ? "visibility" : "visibility_off"} className="text-base" />
                     </button>
