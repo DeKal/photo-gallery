@@ -61,11 +61,14 @@ export default function PhotoViewer({
 
   const inList = open != null && ids.includes(open);
 
-  // Resolve a standalone deep link. Key on `open` ONLY (plus the `live` flag) —
-  // depending on the resolved window/error would let setWin re-run this effect,
-  // whose cleanup flips `live` false, and a window resolving after that would be
-  // dropped (the known race). Reset state at the top so a new `open` starts
-  // clean. Harmless no-op while in-list (nothing reads win/err then).
+  // Resolve a standalone deep link. Key on `open` and `inList` — `inList` matters
+  // because a photo can leave the host list while its viewer is open (e.g. hiding
+  // it drops the tile): that flips inList true->false with `open` unchanged, and
+  // we must then fetch the standalone window instead of spinning forever.
+  // Deliberately NOT keyed on the resolved window/error: depending on those would
+  // let setWin re-run this effect, whose cleanup flips `live` false, and a window
+  // resolving after that would be dropped (the known race). Reset state at the top
+  // so a new `open` starts clean. Harmless no-op while in-list.
   useEffect(() => {
     if (open == null || inList) return;
     let live = true;
@@ -82,7 +85,7 @@ export default function PhotoViewer({
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, inList]);
 
   if (open == null) return null;
 
