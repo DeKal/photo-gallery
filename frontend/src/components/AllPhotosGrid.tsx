@@ -395,15 +395,12 @@ export default function AllPhotosGrid({
         onFavoriteChange={(id, favorite) =>
           setItems((prev) => prev.map((p) => (p.id === id ? { ...p, favorite } : p)))
         }
-        onHiddenChange={(id, hidden) => {
-          // A photo whose hidden state no longer matches the current view (normal
-          // list = visible, review list = hidden) drops out, mirroring the tile
-          // hide button.
-          if (hidden !== showHidden) {
-            setItems((prev) => prev.filter((p) => p.id !== id));
-            setTotal((t) => Math.max(0, t - 1));
-          }
-        }}
+        onHiddenChange={(id, hidden) =>
+          // Flip the flag in place; don't drop the tile while the viewer is open
+          // (that yanks the photo out from under the user). The grid reconciles
+          // on its next load.
+          setItems((prev) => prev.map((p) => (p.id === id ? { ...p, hidden } : p)))
+        }
         onOpenPerson={onOpenPerson}
         onOpenSimilar={onOpenSimilar}
       />

@@ -221,13 +221,11 @@ export default function SimilarGrid({
       onFavoriteChange={(id, favorite) =>
         clusterPage.setItems?.((prev) => prev.map((p) => (p.id === id ? { ...p, favorite } : p)))
       }
-      onHiddenChange={(id, hidden) => {
-        // Cluster photos list only visible photos; a hide drops it out.
-        if (hidden) {
-          clusterPage.setItems?.((prev) => prev.filter((p) => p.id !== id));
-          clusterPage.setTotal?.((t) => Math.max(0, t - 1));
-        }
-      }}
+      onHiddenChange={(id, hidden) =>
+        // Flip the flag in place; keep the photo in the cluster grid while the
+        // viewer is open. Reconciles on next load.
+        clusterPage.setItems?.((prev) => prev.map((p) => (p.id === id ? { ...p, hidden } : p)))
+      }
       onOpenPerson={onOpenPerson}
       onOpenSimilar={(pid) => {
         setOpenPhoto(null);
