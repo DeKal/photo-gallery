@@ -84,7 +84,7 @@ export default function AllPhotosGrid({
       getPhotos(limit, offset, order, debounced, albumId, favorites, { hiddenOnly: showHidden }),
     [order, debounced, albumId, favorites, showHidden],
   );
-  const { items, total, loading, error: loadError, hasMore, sentinelRef, loadMore, setItems, setTotal } =
+  const { items, total, loading, error: loadError, hasMore, sentinelRef, loadMore, setItems } =
     usePagedList<PhotoListItem>(fetchPage, PAGE);
   const error = loadError ?? actionError;
 
@@ -96,16 +96,15 @@ export default function AllPhotosGrid({
       .catch(() => setAlbums([]));
   }, [album]);
 
-  // Admin hide/unhide. The current view lists either non-hidden (normal) or
-  // hidden-only photos, so the action always moves a tile out of this view —
-  // drop it optimistically. In the normal view we hide; in the Hidden review
-  // view we unhide.
-  const toggleHidden = async (photoId: number) => {
+  // Admin hide/unhide. Flip the photo's flag in place (based on its current
+  // state, not the view) and keep the tile — the hide/unhide icon updates so the
+  // grid matches the lightbox. The view reconciles (drops/adds) on its next load.
+  const toggleHidden = async (photo: PhotoListItem) => {
+    const next = !photo.hidden;
     try {
-      if (showHidden) await unhidePhoto(photoId);
-      else await hidePhoto(photoId);
-      setItems((prev) => prev.filter((p) => p.id !== photoId));
-      setTotal((t) => Math.max(0, t - 1));
+      if (next) await hidePhoto(photo.id);
+      else await unhidePhoto(photo.id);
+      setItems((prev) => prev.map((p) => (p.id === photo.id ? { ...p, hidden: next } : p)));
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e));
     }
@@ -342,12 +341,12 @@ export default function AllPhotosGrid({
                       data-testid="photo-hide"
                       onClick={(e) => {
                         e.stopPropagation();
-                        void toggleHidden(p.id);
+                        void toggleHidden(p);
                       }}
-                      title={showHidden ? "Unhide photo" : "Hide photo"}
+                      title={p.hidden ? "Unhide photo" : "Hide photo"}
                       className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/60 hover:bg-indigo-500 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all z-10"
                     >
-                      <Icon name={showHidden ? "visibility" : "visibility_off"} className="text-base" />
+                      <Icon name={p.hidden ? "visibility" : "visibility_off"} className="text-base" />
                     </button>
                   )}
                   <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-surface-dim/95 via-surface-dim/60 to-transparent opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity flex flex-col gap-1.5">
