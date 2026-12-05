@@ -129,7 +129,7 @@ export default function SimilarGrid({
   const [openPhoto, setOpenPhoto] = usePhotoParam();
   // The id list + drive ids of whatever panel is on screen, lifted up so the
   // ?photo id can be mapped to a position in the lightbox.
-  const [panel, setPanel] = useState<{ ids: number[]; driveIds: Record<number, string | null>; names: Record<number, string>; favorites: Record<number, boolean> }>({ ids: [], driveIds: {}, names: {}, favorites: {} });
+  const [panel, setPanel] = useState<{ ids: number[]; driveIds: Record<number, string | null>; names: Record<number, string>; favorites: Record<number, boolean>; hidden: Record<number, boolean> }>({ ids: [], driveIds: {}, names: {}, favorites: {}, hidden: {} });
   // Paging lifted from the cluster-photo child so the shared lightbox can page
   // past the loaded window (All-Photos-style). Only meaningful in cluster view.
   const [clusterPage, setClusterPage] = useState<{
@@ -201,7 +201,7 @@ export default function SimilarGrid({
   // Reset the lifted panel list whenever the on-screen panel changes.
   const viewKey = view.kind === "clusters" ? "clusters" : view.kind === "cluster" ? `c${view.cluster.id}` : `s${view.photoId}`;
   useEffect(() => {
-    setPanel({ ids: [], driveIds: {}, names: {}, favorites: {} });
+    setPanel({ ids: [], driveIds: {}, names: {}, favorites: {}, hidden: {} });
     setClusterPage({ hasMore: false, loadMore: () => {} });
   }, [viewKey]);
 
@@ -214,6 +214,7 @@ export default function SimilarGrid({
       driveIds={panel.driveIds}
       names={panel.names}
       favoriteById={panel.favorites}
+      hiddenById={panel.hidden}
       canLoadMore={view.kind === "cluster" && clusterPage.hasMore}
       onLoadMore={view.kind === "cluster" ? clusterPage.loadMore : undefined}
       loadWindow={(id) => getPhoto(id).then((p) => ({ current: p, prev: null, next: null }))}
@@ -256,7 +257,7 @@ export default function SimilarGrid({
           cluster={view.cluster}
           album={effectiveAlbum}
           onBack={goClusters}
-          onReady={(ids, driveIds, names, favorites) => setPanel({ ids, driveIds, names, favorites })}
+          onReady={(ids, driveIds, names, favorites, hidden) => setPanel({ ids, driveIds, names, favorites, hidden })}
           onPage={(p) => setClusterPage(p)}
           onPick={(id) => setOpenPhoto(id)}
         />
@@ -272,7 +273,7 @@ export default function SimilarGrid({
           photoId={view.photoId}
           album={effectiveAlbum}
           onBack={() => (view.kind === "similar" && view.from ? goCluster(view.from) : goClusters())}
-          onReady={(ids, driveIds, names) => setPanel({ ids, driveIds, names, favorites: {} })}
+          onReady={(ids, driveIds, names) => setPanel({ ids, driveIds, names, favorites: {}, hidden: {} })}
           onPick={(id) => setOpenPhoto(id)}
         />
         {lb}
@@ -426,7 +427,7 @@ function ClusterPhotos({
   cluster: SimCluster;
   album?: number;
   onBack: () => void;
-  onReady: (ids: number[], driveIds: Record<number, string | null>, names: Record<number, string>, favorites: Record<number, boolean>) => void;
+  onReady: (ids: number[], driveIds: Record<number, string | null>, names: Record<number, string>, favorites: Record<number, boolean>, hidden: Record<number, boolean>) => void;
   // Lift paging up so the parent's shared lightbox can page past the loaded set,
   // and hand up the list mutators so a star/hide from the lightbox updates these
   // tiles (and, via onReady, the lifted panel) without a refetch.
@@ -453,6 +454,7 @@ function ClusterPhotos({
       Object.fromEntries(photos.map((x) => [x.id, x.drive_file_id ?? null])),
       Object.fromEntries(photos.map((x) => [x.id, baseName(x.path)])),
       Object.fromEntries(photos.map((x) => [x.id, !!x.favorite])),
+      Object.fromEntries(photos.map((x) => [x.id, !!x.hidden])),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [photos]);

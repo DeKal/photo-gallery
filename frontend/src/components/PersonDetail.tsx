@@ -459,6 +459,7 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
         driveIds={Object.fromEntries(photos.map((p) => [p.id, p.drive_file_id ?? null]))}
         names={Object.fromEntries(photos.map((p) => [p.id, baseName(p.path)]))}
         favoriteById={Object.fromEntries(photos.map((p) => [p.id, !!p.favorite]))}
+        hiddenById={Object.fromEntries(photos.map((p) => [p.id, !!p.hidden]))}
         canLoadMore={hasMore && !loadingPhotos}
         onLoadMore={loadMore}
         onFavoriteChange={(id, favorite) =>

@@ -15,6 +15,9 @@ interface Props {
   // Per-id favorite state from the host's loaded list, so the lightbox seeds the
   // star synchronously (no per-photo detail fetch while paging in-list).
   favoriteById?: Record<number, boolean>;
+  // Per-id hidden state from the host's loaded list, so reopening an in-place
+  // toggled photo seeds the right Hide/Unhide label.
+  hiddenById?: Record<number, boolean>;
   // Fetch a standalone (deep-linked) photo plus its prev/next window, for when
   // `open` isn't in `ids`. The host decides whether prev/next are populated.
   // `current` may carry `favorite` (from the detail fetch) so the lightbox can
@@ -45,6 +48,7 @@ export default function PhotoViewer({
   driveIds,
   names,
   favoriteById,
+  hiddenById,
   loadWindow,
   canLoadMore,
   onLoadMore,
@@ -114,6 +118,7 @@ export default function PhotoViewer({
         driveIds={driveIds}
         names={names}
         favoriteById={favoriteById}
+        hiddenById={hiddenById}
         canLoadMore={canLoadMore}
         onLoadMore={onLoadMore}
         canHide={canHide}
@@ -152,6 +157,7 @@ export default function PhotoViewer({
   const lbFavorites = Object.fromEntries(
     w.map((p) => [p.id, !!(p as Photo & { favorite?: boolean }).favorite]),
   );
+  const lbHidden = Object.fromEntries(w.map((p) => [p.id, !!p.hidden]));
   return (
     <Lightbox
       ids={lbIds}
@@ -159,6 +165,7 @@ export default function PhotoViewer({
       driveIds={lbDriveIds}
       names={lbNames}
       favoriteById={lbFavorites}
+      hiddenById={lbHidden}
       canHide={canHide}
       hiddenView={hiddenView}
       onFavoriteChange={onFavoriteChange}

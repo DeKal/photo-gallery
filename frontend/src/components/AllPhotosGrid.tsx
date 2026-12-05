@@ -167,6 +167,13 @@ export default function AllPhotosGrid({
     return m;
   }, [items]);
 
+  // Per-id hidden so reopening an in-place hidden photo seeds the right label.
+  const hiddenById = useMemo(() => {
+    const m: Record<number, boolean> = {};
+    for (const p of items) m[p.id] = !!p.hidden;
+    return m;
+  }, [items]);
+
   return (
     <section className="flex flex-col flex-1">
       {/* Toolbar row */}
@@ -383,6 +390,7 @@ export default function AllPhotosGrid({
         driveIds={driveIds}
         names={names}
         favoriteById={favoriteById}
+        hiddenById={hiddenById}
         canLoadMore={hasMore && !loading}
         onLoadMore={loadMore}
         loadWindow={(id) =>

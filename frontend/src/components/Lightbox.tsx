@@ -54,6 +54,10 @@ interface Props {
   // uniform (normal views exclude hidden; the review view is all-hidden), so
   // `hiddenView` already determines it.
   favoriteById?: Record<number, boolean>;
+  // Per-id hidden state the caller knows, so reopening a photo that was toggled
+  // in place seeds the right Hide/Unhide label without a detail fetch. Falls back
+  // to `hiddenView` when an id is absent.
+  hiddenById?: Record<number, boolean>;
   // Notified after the star is toggled (and the write succeeds), so the host can
   // update its loaded list — otherwise returning to the grid shows no star until
   // a refetch. Called again with the old value if the write is reverted.
@@ -71,7 +75,7 @@ const MAX_FULL_RETRIES = 4;
 // navigation. Click the backdrop or press Escape to dismiss; ←/→ to page.
 // The same viewer is reused by All Photos, People and Similar — it fetches the
 // photo's people itself so every caller gets identical display + actions.
-export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, names, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore, canHide, hiddenView, favoriteById, onFavoriteChange, onHiddenChange }: Props) {
+export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, names, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore, canHide, hiddenView, favoriteById, hiddenById, onFavoriteChange, onHiddenChange }: Props) {
   const canFavorite = useCan("photoFavorite");
   const canAddToAlbum = useCan("albumAddPhoto");
   const canMoveFaces = useCan("faceMove");
@@ -155,13 +159,15 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
   // so fall back to a fetch). Read per-id so the effect doesn't re-run just
   // because the map object identity changed.
   const favHint = id != null ? favoriteById?.[id] : undefined;
+  const hiddenHint = id != null ? hiddenById?.[id] : undefined;
   useEffect(() => {
     if (id == null) return;
     // Caller already knows this photo's star state: seed it, no round-trip.
-    // Hidden is uniform per list, so it comes from hiddenView.
+    // Hidden comes from the per-id hint when supplied (a list can hold a hidden
+    // photo after an in-place toggle), else the uniform hiddenView.
     if (favHint !== undefined) {
       setFavorite(favHint);
-      setHidden(hiddenView);
+      setHidden(hiddenHint ?? hiddenView);
       setNotFound(false);
       return;
     }
@@ -185,7 +191,7 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
     return () => {
       alive = false;
     };
-  }, [id, hiddenView, favHint]);
+  }, [id, hiddenView, favHint, hiddenHint]);
 
   // Toggle the current photo's hidden state in place — flip optimistically, call
   // the API, and stay on the photo. Deliberately does NOT drop the photo from
