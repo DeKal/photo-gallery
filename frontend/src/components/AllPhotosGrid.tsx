@@ -321,7 +321,7 @@ export default function AllPhotosGrid({
                   className="relative group aspect-square rounded-2xl overflow-hidden bg-surface-container border border-outline-variant/40 hover:border-outline cursor-pointer transition-all duration-200"
                 >
                   <ImgWithFallback
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    className={`w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ${p.hidden ? "opacity-75" : ""}`}
                     sources={thumbSources(p.id, p.drive_file_id)}
                     alt={p.path}
                     placeholder={photoPlaceholder}
