@@ -96,6 +96,8 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
     hasMore,
     sentinelRef,
     loadMore,
+    setItems: setPhotos,
+    setTotal,
   } = usePagedList<Photo>(fetchPhotosPage, 200);
 
   // Download the person's current cover face crop. Falls back to the best
@@ -460,6 +462,16 @@ export default function PersonDetail({ personId, album, onBack, onChanged, onOpe
         favoriteById={Object.fromEntries(photos.map((p) => [p.id, !!p.favorite]))}
         canLoadMore={hasMore && !loadingPhotos}
         onLoadMore={loadMore}
+        onFavoriteChange={(id, favorite) =>
+          setPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, favorite } : p)))
+        }
+        onHiddenChange={(id, hidden) => {
+          // This grid lists only visible photos; a hide drops it out.
+          if (hidden) {
+            setPhotos((prev) => prev.filter((p) => p.id !== id));
+            setTotal((t) => Math.max(0, t - 1));
+          }
+        }}
         loadWindow={(id) => getPhoto(id).then((p) => ({ current: p, prev: null, next: null }))}
         canHide={canHide}
         onOpenPerson={onOpenPerson}

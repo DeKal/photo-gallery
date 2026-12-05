@@ -54,6 +54,14 @@ interface Props {
   // uniform (normal views exclude hidden; the review view is all-hidden), so
   // `hiddenView` already determines it.
   favoriteById?: Record<number, boolean>;
+  // Notified after the star is toggled (and the write succeeds), so the host can
+  // update its loaded list — otherwise returning to the grid shows no star until
+  // a refetch. Called again with the old value if the write is reverted.
+  onFavoriteChange?: (id: number, favorite: boolean) => void;
+  // Notified after the hidden state is toggled (and the write succeeds), so the
+  // host can reconcile its loaded list (drop the tile when it no longer belongs
+  // to the current view) without waiting for a refetch.
+  onHiddenChange?: (id: number, hidden: boolean) => void;
 }
 
 // Retry cycles for the full image after all candidates fail (Drive 429s).
@@ -63,7 +71,7 @@ const MAX_FULL_RETRIES = 4;
 // navigation. Click the backdrop or press Escape to dismiss; ←/→ to page.
 // The same viewer is reused by All Photos, People and Similar — it fetches the
 // photo's people itself so every caller gets identical display + actions.
-export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, names, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore, canHide, hiddenView, favoriteById }: Props) {
+export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds, names, onOpenPerson, onOpenSimilar, canLoadMore, onLoadMore, canHide, hiddenView, favoriteById, onFavoriteChange, onHiddenChange }: Props) {
   const canFavorite = useCan("photoFavorite");
   const canAddToAlbum = useCan("albumAddPhoto");
   const canMoveFaces = useCan("faceMove");
@@ -128,6 +136,7 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
     setFavorite(next);
     try {
       await setPhotoFavorite(id, next);
+      onFavoriteChange?.(id, next);
     } catch {
       setFavorite(!next);
     }
@@ -188,6 +197,7 @@ export default function Lightbox({ ids, index, onIndexChange, onClose, driveIds,
     try {
       if (next) await hidePhoto(id);
       else await unhidePhoto(id);
+      onHiddenChange?.(id, next);
     } catch {
       setHidden(!next);
       flash(next ? "Could not hide photo" : "Could not unhide photo");

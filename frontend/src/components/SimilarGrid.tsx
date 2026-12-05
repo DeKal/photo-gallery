@@ -132,7 +132,12 @@ export default function SimilarGrid({
   const [panel, setPanel] = useState<{ ids: number[]; driveIds: Record<number, string | null>; names: Record<number, string>; favorites: Record<number, boolean> }>({ ids: [], driveIds: {}, names: {}, favorites: {} });
   // Paging lifted from the cluster-photo child so the shared lightbox can page
   // past the loaded window (All-Photos-style). Only meaningful in cluster view.
-  const [clusterPage, setClusterPage] = useState<{ hasMore: boolean; loadMore: () => void }>({ hasMore: false, loadMore: () => {} });
+  const [clusterPage, setClusterPage] = useState<{
+    hasMore: boolean;
+    loadMore: () => void;
+    setItems?: React.Dispatch<React.SetStateAction<Photo[]>>;
+    setTotal?: React.Dispatch<React.SetStateAction<number>>;
+  }>({ hasMore: false, loadMore: () => {} });
   const [query, setQuery] = useState("");
   // Debounce the name filter so typing doesn't re-filter on every keystroke.
   const [debounced, setDebounced] = useState("");
@@ -213,6 +218,16 @@ export default function SimilarGrid({
       onLoadMore={view.kind === "cluster" ? clusterPage.loadMore : undefined}
       loadWindow={(id) => getPhoto(id).then((p) => ({ current: p, prev: null, next: null }))}
       canHide={canHide}
+      onFavoriteChange={(id, favorite) =>
+        clusterPage.setItems?.((prev) => prev.map((p) => (p.id === id ? { ...p, favorite } : p)))
+      }
+      onHiddenChange={(id, hidden) => {
+        // Cluster photos list only visible photos; a hide drops it out.
+        if (hidden) {
+          clusterPage.setItems?.((prev) => prev.filter((p) => p.id !== id));
+          clusterPage.setTotal?.((t) => Math.max(0, t - 1));
+        }
+      }}
       onOpenPerson={onOpenPerson}
       onOpenSimilar={(pid) => {
         setOpenPhoto(null);
@@ -414,15 +429,22 @@ function ClusterPhotos({
   album?: number;
   onBack: () => void;
   onReady: (ids: number[], driveIds: Record<number, string | null>, names: Record<number, string>, favorites: Record<number, boolean>) => void;
-  // Lift paging up so the parent's shared lightbox can page past the loaded set.
-  onPage?: (p: { hasMore: boolean; loadMore: () => void }) => void;
+  // Lift paging up so the parent's shared lightbox can page past the loaded set,
+  // and hand up the list mutators so a star/hide from the lightbox updates these
+  // tiles (and, via onReady, the lifted panel) without a refetch.
+  onPage?: (p: {
+    hasMore: boolean;
+    loadMore: () => void;
+    setItems: React.Dispatch<React.SetStateAction<Photo[]>>;
+    setTotal: React.Dispatch<React.SetStateAction<number>>;
+  }) => void;
   onPick: (id: number) => void;
 }) {
   const fetchPage = useCallback(
     (limit: number, offset: number) => getSimClusterPhotos(cluster.id, album, limit, offset),
     [cluster.id, album],
   );
-  const { items: photos, total, loading, error, hasMore, sentinelRef, loadMore } =
+  const { items: photos, total, loading, error, hasMore, sentinelRef, loadMore, setItems, setTotal } =
     usePagedList<Photo>(fetchPage, 200);
 
   // Lift the accumulated list to the parent after each page so the shared
@@ -439,7 +461,7 @@ function ClusterPhotos({
 
   // Hand paging controls to the parent so its lightbox gets canLoadMore/onLoadMore.
   useEffect(() => {
-    onPage?.({ hasMore, loadMore });
+    onPage?.({ hasMore, loadMore, setItems, setTotal });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasMore, loadMore]);
 

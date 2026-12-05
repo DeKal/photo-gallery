@@ -27,6 +27,10 @@ interface Props {
   onOpenSimilar?: (id: number) => void;
   canHide?: boolean;
   hiddenView?: boolean;
+  // Bubbled up from the lightbox star/hide so the host can update its loaded
+  // list and the grid reflects the change on return (without a refetch).
+  onFavoriteChange?: (id: number, favorite: boolean) => void;
+  onHiddenChange?: (id: number, hidden: boolean) => void;
 }
 
 // Shared wrapper around the dumb <Lightbox>. Owns the in-list vs standalone
@@ -48,6 +52,8 @@ export default function PhotoViewer({
   onOpenSimilar,
   canHide,
   hiddenView,
+  onFavoriteChange,
+  onHiddenChange,
 }: Props) {
   // The resolved standalone window + any fetch error. Only used in CASE 2.
   const [win, setWin] = useState<{ current: Photo & { favorite?: boolean }; prev: Photo | null; next: Photo | null } | null>(null);
@@ -109,6 +115,8 @@ export default function PhotoViewer({
         onLoadMore={onLoadMore}
         canHide={canHide}
         hiddenView={hiddenView}
+        onFavoriteChange={onFavoriteChange}
+        onHiddenChange={onHiddenChange}
         {...makeHandlers(ids)}
       />
     );
@@ -150,6 +158,8 @@ export default function PhotoViewer({
       favoriteById={lbFavorites}
       canHide={canHide}
       hiddenView={hiddenView}
+      onFavoriteChange={onFavoriteChange}
+      onHiddenChange={onHiddenChange}
       {...makeHandlers(lbIds)}
     />
   );
