@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { baseName, type Photo } from "../api";
+import { Helmet } from "react-helmet-async";
+import { baseName, driveImageUrl, type Photo } from "../api";
 import Lightbox from "./Lightbox";
 import NotFoundPanel from "./NotFoundPanel";
 import LoadingPill from "./LoadingPill";
@@ -93,6 +94,28 @@ export default function PhotoViewer({
 
   if (open == null) return null;
 
+  // Per-photo social/head metadata for the deep link (?photo=<id>). The open
+  // photo's Drive id + filename drive og:/twitter: image+title so a shared
+  // lightbox URL previews that photo instead of the generic site card. Resolved
+  // from the host list (in-list) or the standalone window (deep link, once it
+  // loads). NOTE: client-rendered via Helmet — same pattern as AlbumView/
+  // PersonDetail; it updates the live document but non-JS social crawlers won't
+  // execute it (would need server-rendered tags for those).
+  const openDriveId = inList ? driveIds[open] ?? null : win?.current.drive_file_id ?? null;
+  const openName = inList ? names[open] ?? "" : win ? baseName(win.current.path) : "";
+  const ogImg = openDriveId ? driveImageUrl(openDriveId, 1200) : null;
+  const head = ogImg ? (
+    <Helmet>
+      {openName && <title>{openName}</title>}
+      {openName && <meta property="og:title" content={openName} />}
+      {openName && <meta name="twitter:title" content={openName} />}
+      <meta property="og:image" content={ogImg} />
+      {openName && <meta property="og:image:alt" content={openName} />}
+      <meta name="twitter:image" content={ogImg} />
+      {openName && <meta name="twitter:image:alt" content={openName} />}
+    </Helmet>
+  ) : null;
+
   // Shared across both cases — the lightbox id list the handlers close over is
   // passed in, so stepping to a neighbor writes the right id back to the host.
   //
@@ -112,21 +135,24 @@ export default function PhotoViewer({
   // ids + paging (including "load the next page" at the end).
   if (inList) {
     return (
-      <Lightbox
-        ids={ids}
-        index={ids.indexOf(open)}
-        driveIds={driveIds}
-        names={names}
-        favoriteById={favoriteById}
-        hiddenById={hiddenById}
-        canLoadMore={canLoadMore}
-        onLoadMore={onLoadMore}
-        canHide={canHide}
-        hiddenView={hiddenView}
-        onFavoriteChange={onFavoriteChange}
-        onHiddenChange={onHiddenChange}
-        {...makeHandlers(ids)}
-      />
+      <>
+        {head}
+        <Lightbox
+          ids={ids}
+          index={ids.indexOf(open)}
+          driveIds={driveIds}
+          names={names}
+          favoriteById={favoriteById}
+          hiddenById={hiddenById}
+          canLoadMore={canLoadMore}
+          onLoadMore={onLoadMore}
+          canHide={canHide}
+          hiddenView={hiddenView}
+          onFavoriteChange={onFavoriteChange}
+          onHiddenChange={onHiddenChange}
+          {...makeHandlers(ids)}
+        />
+      </>
     );
   }
 
@@ -134,13 +160,16 @@ export default function PhotoViewer({
   // on ANY error show the not-found panel (the photo can't be displayed).
   if (!win) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
-        {err ? (
-          <NotFoundPanel actionLabel="Close" onAction={() => onOpenChange(null)} />
-        ) : (
-          <LoadingPill />
-        )}
-      </div>
+      <>
+        {head}
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
+          {err ? (
+            <NotFoundPanel actionLabel="Close" onAction={() => onOpenChange(null)} />
+          ) : (
+            <LoadingPill />
+          )}
+        </div>
+      </>
     );
   }
 
@@ -159,18 +188,21 @@ export default function PhotoViewer({
   );
   const lbHidden = Object.fromEntries(w.map((p) => [p.id, !!p.hidden]));
   return (
-    <Lightbox
-      ids={lbIds}
-      index={lbIndex}
-      driveIds={lbDriveIds}
-      names={lbNames}
-      favoriteById={lbFavorites}
-      hiddenById={lbHidden}
-      canHide={canHide}
-      hiddenView={hiddenView}
-      onFavoriteChange={onFavoriteChange}
-      onHiddenChange={onHiddenChange}
-      {...makeHandlers(lbIds)}
-    />
+    <>
+      {head}
+      <Lightbox
+        ids={lbIds}
+        index={lbIndex}
+        driveIds={lbDriveIds}
+        names={lbNames}
+        favoriteById={lbFavorites}
+        hiddenById={lbHidden}
+        canHide={canHide}
+        hiddenView={hiddenView}
+        onFavoriteChange={onFavoriteChange}
+        onHiddenChange={onHiddenChange}
+        {...makeHandlers(lbIds)}
+      />
+    </>
   );
 }
