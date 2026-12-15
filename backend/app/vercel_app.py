@@ -68,6 +68,58 @@ def _set_meta(doc: str, prop: str, value: str, attr: str = "property") -> str:
     return doc.replace("</head>", f"{tag}\n</head>", 1)
 
 
+def _inject_og(doc: str, *, title: str, desc: str, image: str, url: str) -> str:
+    """Set <title> + the OG/Twitter meta block on the shell. Values are escaped."""
+    t = _html.escape(title)
+    d = _html.escape(desc)
+    img = _html.escape(image)
+    u = _html.escape(url)
+    doc = re.sub(r"<title>.*?</title>", f"<title>{t}</title>", doc, count=1, flags=re.S)
+    doc = _set_meta(doc, "description", d, attr="name")
+    doc = _set_meta(doc, "og:title", t)
+    doc = _set_meta(doc, "og:description", d)
+    doc = _set_meta(doc, "og:image", img)
+    doc = _set_meta(doc, "og:url", u)
+    doc = _set_meta(doc, "twitter:title", t, attr="name")
+    doc = _set_meta(doc, "twitter:description", d, attr="name")
+    doc = _set_meta(doc, "twitter:image", img, attr="name")
+    return doc
+
+
+def _photo_og(doc: str, host: str, request: Request) -> str | None:
+    """If the request carries ``?photo=<id>`` for a visible photo, inject its
+    Open Graph tags and return the doc; otherwise ``None``.
+
+    This is the lightbox deep link (``/all?photo=4834``, ``/albums/3?photo=…``,
+    ``/people/5?photo=…``): the shared thing is the single photo, so it takes
+    priority over any album/person OG on the same URL. Hidden or errored photos
+    (and ones without a Drive id) return ``None`` so the caller falls back to its
+    normal preview rather than leaking a non-viewable image.
+    """
+    raw = request.query_params.get("photo")
+    if not raw or not raw.isdigit():
+        return None
+    pid = int(raw)
+    try:
+        with SessionLocal() as session:
+            row = session.execute(
+                text(
+                    "SELECT path, drive_file_id FROM photos "
+                    "WHERE id = :pid AND hidden = false AND error IS NULL"
+                ),
+                {"pid": pid},
+            ).first()
+    except Exception:
+        return None
+    if row is None or not row.drive_file_id:
+        return None
+    name = (row.path or "").replace("\\", "/").rsplit("/", 1)[-1] or f"Photo {pid}"
+    image = f"https://lh3.googleusercontent.com/d/{row.drive_file_id}=w1200"
+    url = f"https://{host}{request.url.path}?photo={pid}"
+    return _inject_og(doc, title=name, desc=name, image=image, url=url)
+
+
+
 @app.get("/albums/{album_id}", response_class=HTMLResponse)
 def album_og(album_id: int, request: Request) -> HTMLResponse:
     """Serve the SPA shell with per-album Open Graph tags injected.
@@ -83,6 +135,10 @@ def album_og(album_id: int, request: Request) -> HTMLResponse:
     doc = _fetch_shell(host)
     if doc is None:
         return RedirectResponse(url="/", status_code=307)
+
+    pog = _photo_og(doc, host, request)
+    if pog is not None:
+        return HTMLResponse(content=pog)
 
     name = f"Album {album_id}"
     count = 0
@@ -112,8 +168,8 @@ def album_og(album_id: int, request: Request) -> HTMLResponse:
     except Exception:
         pass  # Degrade to a generic-but-valid preview.
 
-    title = _html.escape(name)
-    desc = _html.escape(f"{count} photos" if count else name)
+    title = name
+    desc = f"{count} photos" if count else name
     image = (
         f"https://lh3.googleusercontent.com/d/{cover_drive}=w1200"
         if cover_drive
@@ -121,15 +177,7 @@ def album_og(album_id: int, request: Request) -> HTMLResponse:
     )
     url = f"https://{host}/albums/{album_id}"
 
-    doc = re.sub(r"<title>.*?</title>", f"<title>{title}</title>", doc, count=1, flags=re.S)
-    doc = _set_meta(doc, "description", desc, attr="name")
-    doc = _set_meta(doc, "og:title", title)
-    doc = _set_meta(doc, "og:description", desc)
-    doc = _set_meta(doc, "og:image", _html.escape(image))
-    doc = _set_meta(doc, "og:url", _html.escape(url))
-    doc = _set_meta(doc, "twitter:title", title, attr="name")
-    doc = _set_meta(doc, "twitter:description", desc, attr="name")
-    doc = _set_meta(doc, "twitter:image", _html.escape(image), attr="name")
+    doc = _inject_og(doc, title=name, desc=desc, image=image, url=url)
     return HTMLResponse(content=doc)
 
 
@@ -148,6 +196,10 @@ def person_og(person_id: int, request: Request) -> HTMLResponse:
     doc = _fetch_shell(host)
     if doc is None:
         return RedirectResponse(url="/", status_code=307)
+
+    pog = _photo_og(doc, host, request)
+    if pog is not None:
+        return HTMLResponse(content=pog)
 
     name = f"Person {person_id}"
     count = 0
@@ -178,8 +230,8 @@ def person_og(person_id: int, request: Request) -> HTMLResponse:
     except Exception:
         pass  # Degrade to a generic-but-valid preview.
 
-    title = _html.escape(name)
-    desc = _html.escape(f"{count} photos" if count else name)
+    title = name
+    desc = f"{count} photos" if count else name
     image = (
         f"https://lh3.googleusercontent.com/d/{cover_drive}=w1200"
         if cover_drive
@@ -187,15 +239,7 @@ def person_og(person_id: int, request: Request) -> HTMLResponse:
     )
     url = f"https://{host}/people/{person_id}"
 
-    doc = re.sub(r"<title>.*?</title>", f"<title>{title}</title>", doc, count=1, flags=re.S)
-    doc = _set_meta(doc, "description", desc, attr="name")
-    doc = _set_meta(doc, "og:title", title)
-    doc = _set_meta(doc, "og:description", desc)
-    doc = _set_meta(doc, "og:image", _html.escape(image))
-    doc = _set_meta(doc, "og:url", _html.escape(url))
-    doc = _set_meta(doc, "twitter:title", title, attr="name")
-    doc = _set_meta(doc, "twitter:description", desc, attr="name")
-    doc = _set_meta(doc, "twitter:image", _html.escape(image), attr="name")
+    doc = _inject_og(doc, title=title, desc=desc, image=image, url=url)
     return HTMLResponse(content=doc)
 
 
@@ -206,11 +250,15 @@ def spa_shell(full_path: str, request: Request) -> HTMLResponse:
     The frontend is a static build with no catch-all, so a direct load of
     /all, /people/5, etc. 404s on the static host. Vercel routes those paths
     here (assets, /index.html and static root files are peeled off to the
-    frontend first); we return the SPA shell unchanged so React Router renders
-    the route. No DB work — this stays fast and never wakes Neon.
+    frontend first); we return the SPA shell so React Router renders the route.
+    A ``?photo=<id>`` lightbox deep link gets that photo's OG tags injected (one
+    small DB read); otherwise the shell is returned unchanged with no DB work.
     """
     host = request.headers.get("host", "")
     doc = _fetch_shell(host)
     if doc is None:
         return RedirectResponse(url="/index.html", status_code=307)
+    pog = _photo_og(doc, host, request)
+    if pog is not None:
+        return HTMLResponse(content=pog)
     return HTMLResponse(content=doc)
