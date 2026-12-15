@@ -26,10 +26,41 @@ function basename(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-function monthLabel(takenAt: string | null): string {
+type DateGran = "day" | "month" | "year";
+
+// Pick the header granularity from how wide the loaded photos span in time, so a
+// single-event album (everything inside one month) gets day headers while a
+// multi-year library rolls up to month, and a very long one to year. Recomputed
+// as more pages load — a bounded album stays stable; the global library may
+// coarsen from day to month as older pages extend the span.
+function pickGranularity(items: PhotoListItem[]): DateGran {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const p of items) {
+    if (!p.taken_at) continue;
+    const t = new Date(p.taken_at).getTime();
+    if (Number.isNaN(t)) continue;
+    if (t < min) min = t;
+    if (t > max) max = t;
+  }
+  if (!Number.isFinite(min)) return "month"; // no dated photos loaded yet
+  const days = (max - min) / 86_400_000;
+  if (days <= 45) return "day";
+  if (days <= 3 * 365) return "month";
+  return "year";
+}
+
+function dateLabel(takenAt: string | null, gran: DateGran): string {
   if (!takenAt) return "Undated";
   const d = new Date(takenAt);
   if (Number.isNaN(d.getTime())) return "Undated";
+  if (gran === "day") {
+    const wd = d.toLocaleDateString(undefined, { weekday: "short" });
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    return `${wd} - ${dd}/${mm}/${d.getFullYear()}`;
+  }
+  if (gran === "year") return d.toLocaleDateString(undefined, { year: "numeric" });
   return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
 }
 
@@ -136,9 +167,10 @@ export default function AllPhotosGrid({
   }, [query]);
 
   const groups = useMemo(() => {
+    const gran = pickGranularity(items);
     const out: { label: string; photos: PhotoListItem[] }[] = [];
     for (const p of items) {
-      const label = monthLabel(p.taken_at);
+      const label = dateLabel(p.taken_at, gran);
       const last = out[out.length - 1];
       if (last && last.label === label) last.photos.push(p);
       else out.push({ label, photos: [p] });
